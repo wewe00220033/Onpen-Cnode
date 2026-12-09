@@ -6,6 +6,10 @@ infinall_sessions.json
 infinall_telemetry_totals.json
 chat_history.json
 
+# Durable Plan Store (also stored externally under %LOCALAPPDATA%\infinall\plans\)
+session_plans/
+*.quarantine.json
+
 # Browser Captures & Logs
 har/
 *.har
