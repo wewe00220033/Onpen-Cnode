@@ -1,0 +1,45 @@
+{
+  "plugin_id": "infinall-guard",
+  "target_provider": "infinall",
+  "system_guard_marker": "[LOCAL_CODING_GUARD_V2]",
+  "card_title": "تنبيه الاستعادة — لم يرجع رد من الموديل",
+  "card_header": "الإجراء المطلوب",
+  "option_revert": {
+    "value": "revert_edit",
+    "label": "الرجوع للخطوة السابقة وإعادة الصياغة أو تغيير الموديل",
+    "description": "التراجع لآخر نقطة سليمة وتعديل البرومبت أو تبديل الموديل بحرية (يفتح الكوبري شات جديد بضغط السياق تلقائياً)"
+  },
+  "option_compact": {
+    "value": "compact_new_chat",
+    "label": "تنظيف الفشل + ضغط السياق للمتابعة بموديل أو برومبت جديد",
+    "description": "إزالة الخطوة الفاشلة وتنفيذ ضغط سياق للمحادثة لتكمل بعدها مباشرة بأي موديل وبرومبت جديد"
+  },
+  "option_end": {
+    "value": "end_session",
+    "label": "إنهاء المحادثة",
+    "description": "إزالة الخطوة الفاشلة والعودة لآخر نقطة سليمة مع رسالة إنهاء من OpenCode"
+  },
+  "completion_notice": "✅ تم تنظيف الخطوة الفاشلة والعودة لآخر نقطة سليمة في المحادثة.",
+  "fallback_notice_template": "⚠️ تعذّر إكمال رد المساعد ({error_code}). تم إيقاف التكرار التلقائي.\n\n📝 نص رسالتك الأصلية:\n> {prompt_preview}",
+  "form_poll_interval_ms": 350,
+  "form_wait_timeout_ms": 900000,
+  "max_handled_ids": 300,
+  "desktop_ui_grace_ms": 1200,
+  "fast_cancel_ms": 1500,
+  "enable_live_diagnostics": true,
+  "bridge_diagnostics_url": "http://127.0.0.1:8024/v1/diagnostics",
+  "diagnostics_timeout_ms": 900,
+  "ui_dedupe_window_ms": 15000,
+  "dedupe_recent_ms": 5000,
+  "max_log_bytes": 1048576,
+  "max_auto_continues": 20,
+  "max_consecutive_stalls": 2,
+  "event_types": [
+    "session.retry.scheduled",
+    "session.execution.failed",
+    "session.execution.succeeded",
+    "form.created",
+    "session.revert.staged"
+  ],
+  "log_file_name": "infinall_guard.log"
+}

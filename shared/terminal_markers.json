@@ -1,0 +1,27 @@
+{
+  "default_empty_message": "No response came back from the model. Try again.",
+  "terminal_codes": [
+    "content_policy_block",
+    "response_interrupted",
+    "empty_response",
+    "stream_aborted",
+    "upstream_blocked",
+    "provider.content-filter",
+    "stream_incomplete",
+    "stream_timeout_empty"
+  ],
+  "terminal_phrases": [
+    "no response came back from the model",
+    "infinall_terminal_error",
+    "stream ended incomplete",
+    "no_done_marker",
+    "content_policy",
+    "content policy",
+    "content-filter",
+    "empty_response",
+    "empty_after_parse",
+    "upstream_blocked",
+    "safety_policy",
+    "refused by safety"
+  ]
+}

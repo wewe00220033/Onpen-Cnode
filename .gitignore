@@ -1,0 +1,33 @@
+# Credentials & Pool State (NEVER COMMIT REAL ACCOUNTS OR TOKENS)
+accounts_infinall.json
+cooldowns_infinall.json
+models_cache_infinall.json
+infinall_sessions.json
+infinall_telemetry_totals.json
+chat_history.json
+
+# Browser Captures & Logs
+har/
+*.har
+*.log
+*.jsonl
+.bridge.pid
+.bridge.pid*
+*.lock
+
+# Python / Node / IDE / OS Artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+.useai/
+.env
+.env.*
+desktop.ini
+Thumbs.db
+.DS_Store
+scratch/
+tmp/

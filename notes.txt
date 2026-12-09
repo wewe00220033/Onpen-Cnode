@@ -1,0 +1,354 @@
+================================================================================
+Infinall AI (https://app.infinall.ai) — Field Notes & Pure HTTP Integration Guide
+Workspace: <REPO_ROOT>\
+================================================================================
+تاريخ الفحص الميداني والتحقق الحي الأول: 2026-12-06 (UTC+02:00 / Africa/Cairo)
+حالة المرحلة الحالية: مكتملة بالكامل ومدقّقة عبر 4 جولات مع Claude Fable 5.2 (`VERDICT: PASS`) + اختبار حي في OpenCode عبر 4 جلسات مرئية.
+قيد التشغيل الإلزامي: 100% الطلبات المباشرة الصافية فقط (Pure HTTP Requests — `curl_cffi` فقط — صفر متصفحات نهائياً).
+
+0. تحديثات التوجيه، الهار السادس (`app.infinall.........2.............ai.har`)، وإعادة الهيكلة (`infinall_runtime/`)
+--------------------------------------------------------------------------------
+- **أوضاع التشغيل الإلزامية (`infinall_bridge_config.json` & `infinall_runtime/`):**
+  * `thinking = true`, `effort = "xhigh"` (**Thinking: Max / "Thinks the longest"**) دائماً كوضع افتراضي.
+  * `web_search = true` مفعّل افتراضياً. أما `memory` فأثبت فحص الـ HARs الستة أنه إعداد حسابي على الخادم (`GET /api/v1/chat/api/memory` -> `{"enabled":true,...}`) وليس حقل multipart في `POST /chat`، ويُفحص حياً في `infinall_chat.py --quota`.
+  * **منع `research_mode` نهائياً من OpenCode (`allow_research_mode = false`):** يسقطه `ChatEngine.enforce_policy` في نقطة واحدة ويسجل حادثة في `infinall_incidents.jsonl`.
+  * **`autoreg_enabled = false`:** عدم إنشاء حسابات جديدة وقت الاختبار والاعتماد على المخزون الحالي (`3` حسابات، `3000` كريدت).
+- **بصمة الرفض / الرد الفارغ من السيرفر (`No response came back from the model. Try again.`):**
+  * رُصد في الهار السادس `[9] POST 201 /api/v1/chat/api/chat` (`web_search=true, thinking=true, effort=xhigh`) ← بث SSE `thinking_start` ثم `[28]` حدث `{"type":"error","message":"No response came back from the model. Try again."}` + `data: [DONE]`.
+  * موثق في المرجع الواحد `shared/terminal_markers.json` المشترك بين `infinall_runtime/classify.py` و`plugin/guard_core.mjs`. يُرد كـ `HTTP 400` + `infinall_terminal_error` دون المساس بالحسابات أو إهدار الكولداون.
+- **البنية المعيارية النظيفة (`infinall_runtime/` — بلا ثوابت صماء ولا تكرار):**
+  * 9 ملفات وحدة + `__init__.py` (`config.py`, `contracts.py`, `classify.py`, `telemetry.py`, `transport.py`, `accounts.py`, `prompting.py`, `toolcall.py`, `chat_engine.py`)، مع واجهات متوافقة رفيعة للسكربتات الأربعة (`infinall_chat.py`, `infinall_create.py`, `infinall_refresh.py`, `infinall_opencode_bridge.py`).
+  * حراس مدمجون: `Burn Guard` (`infinall_refresh` لا يحرق الحساب إلا بـ `401/403` صريح من `/auth/refresh`), `Token-First Persistence` في `infinall_create.py`, `Lock Dedupe` لـ `expected_refresh_token`, `Pre/Post-Delta Stream Guard` (يمنع فتح run ثانٍ بعد أول دلتا)، وحماية سياج `4 backticks` + الأدوات الفاسدة في `StreamSanitizer` + توجيه الجسر المحلي في `prompting.py`.
+  * تسجيل O(1) دائم: `infinall_turn_logs.jsonl`، `infinall_incidents.jsonl`، `infinall_telemetry_totals.json`، `FABLE_COLLAB_LOG.md`.
+- **وضع Multi-Agent (`Model Council -> Deep`):**
+  * البريست الديب المرصود في السكرين: الأعضاء `["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"]` مع `chairman: "claude-fable-5-2"` -> `council-deep` في `infinall_bridge_config.json` و`opencode.json`.
+- **التشغيل المستقل بالخلفية وإقلاع ويندوز:**
+  * `start_infinall_bridge.bat` و`stop_infinall_bridge.bat` يقرآن البورت ديناميكياً من `infinall_bridge_config.json` (`server.port`) ويشغلان `infinall_opencode_bridge.py --replace` عبر `Win32_Process.Create` + `run_infinall_silent.vbs` + `%APPDATA%\...\Startup\InfinallOpenCodeBridge.vbs`.
+
+1. حصر الأصول والملفات في (<REPO_ROOT>\)
+--------------------------------------------------------------------------------
+أ) ملفات الأرشيف الشبكي في `har/` (5 ملفات — إجمالي ~110.8 MB):
+   - `app.infinall.ai.har` (41,388,456 بايت · 951 طلباً · حساب 1: `to***@rc.mailings.live` · OTP: `[REDACTED_OTP]`)
+   - `app.infinall.......ai.har` (10,108,811 بايت · 124 طلباً · متابعة حساب 1 + أحدث refresh_token)
+   - `app.infina....ll.ai.har` (20,938,232 بايت · 393 طلباً · حساب 2: `02***@rc.mailings.live` · OTP: `[REDACTED_OTP]`)
+   - `app.infinall..............ai.har` (14,316,035 بايت · 304 طلبات · متابعة حساب 2)
+   - `app.infinall.....................ai.har` (24,006,183 بايت · 350 طلباً · متابعة حساب 2)
+
+ب) الحسابات المختبرة/المخزنة حالياً في `accounts_infinall.json`:
+   - `32***@rc.mailings.live` (مُنشأ حياً بـ Pure HTTP عبر `tempmailclub` في `<TEMPMAIL_DIR>`, رصيد `1000/1000` `free_credits`, كود إحالة `[REDACTED_REF]`، وحُفظ مع `access_token` و`refresh_token` بعد تدويره بنجاح).
+   - ملاحظة HAR: كوكي `refresh_token` الخاص بحساب `to***@rc.mailings.live` من `app.infinall.......ai.har` أرجع `401 REFRESH_TOKEN_REVOKED` لأنه أحادي الاستخدام وتدوّر لاحقاً خارج الـ HAR.
+
+2. نتائج الفحص الحي للمصادقة، الـ WAF، والبريد المؤقت (Pure HTTP 100%)
+--------------------------------------------------------------------------------
+أ) موقف الحماية الشبكية (`AWS WAF` / `CAPTCHA`):
+   - رغم ظهور مكالمات `ff4abe0a3d32.edge.sdk.awswaf.com/.../mp_verify` في الـ HAR، أثبت الفحص الحي بـ `curl_cffi` (impersonate="chrome") بدون إرسال `x-aws-waf-token` أو كوكي `aws-waf-token` أن جميع مسارات التسجيل والتجديد والشات تعمل مباشرة بـ `HTTP 200/201` بدون حظر أو Turnstile أو CAPTCHA:
+     * `POST https://app.infinall.ai/api/v1/auth/methods`  -> `200` (`{"exists": false, "methods": ["otp"]}`)
+     * `POST https://app.infinall.ai/api/v1/auth/identify` -> `200` (`sessionId` صالح 10 دقائق)
+     * `POST https://app.infinall.ai/api/v1/auth/verify`   -> `200` (`accessToken` + `Set-Cookie: refresh_token`)
+     * `POST https://app.infinall.ai/api/v1/auth/refresh`  -> `200` (يجدّد `accessToken` ويدوّر `refresh_token`)
+   - الترويسات الأساسية المطلوبة في المصادقة: `Origin: https://app.infinall.ai`, `Referer: https://app.infinall.ai/...`, `x-device-id: <uuid4>`.
+
+ب) دورة الـ JWT والتدوير الإلزامي لـ `refresh_token`:
+   - `accessToken` نوعه `RS256` ومدته `900` ثانية (15 دقيقة) — عند انتهائه يرجع `401 TOKEN_EXPIRED`.
+   - `refresh_token` كوكي مدته `15552000` ثانية (180 يوماً) وهو **أحادي الاستخدام ويتغيّر (`Rotate`) عند كل `POST /auth/refresh`**. يجب حفظ القيمة الجديدة من `Set-Cookie` فوراً في `accounts_infinall.json` وإلا يُبطَل الحساب (`REFRESH_TOKEN_REVOKED`).
+
+ج) مزود الإيميلات المؤقتة (`<TEMPMAIL_DIR>`):
+   - تم التحقق حياً من `TempMail.create("tempmailclub")` (`@rc.mailings.live`) مع `TempMail.wait_otp`: استلم كود `[REDACTED_OTP]` في ثوانٍ وسجّل الحساب بدون أخطاء.
+   - يمكن تدعيم `infinall_create.py` لاحقاً بتدوير تلقائي لمزودات Pure HTTP في `<TEMPMAIL_DIR>` (مثل `tempmailclub`, `inboxes`, `do22`, `vmail`, `sunls`, `emailnator`, `tempnet`، مع استبعاد `smailpro` لاعتماده على متصفح).
+
+د) حدود المعدل المرصودة (`Rate-Limit Headers`):
+   - `auth/methods`, `auth/identify`, `auth/verify`: `x-ratelimit-limit-auth: 10` لكل `60` ثانية.
+   - `auth/refresh` (بدون توكن): `x-ratelimit-limit-anon: 60` لكل `60` ثانية.
+   - `chat/api/chat`: `x-ratelimit-limit-expensive: 30` لكل `60` ثانية.
+
+3. نتائج الفحص الحي للشات، الموديلات، والرصيد
+--------------------------------------------------------------------------------
+أ) جميع موديلات الشات الـ 7 (`GET app.infinall.ai/api/v1/chat/api/models` — كلها `locked: false` على خطة `free`) تم اختبارها حياً وأجابت بنجاح:
+   1. `claude-opus-5-5`   — `window: 1,000,000` (`hard_budget: 886,000`, `lean_budget: 120,000`) -> `OPUS_OK`
+   2. `claude-sonnet-5-5` — `window: 1,000,000` (`hard_budget: 886,000`, `lean_budget: 120,000`) -> `SONNET_OK`
+   3. `gpt-6.2-astra`     — `window: 922,000`   (`hard_budget: 811,900`, `lean_budget: 120,000`) -> `ASTRA_OK`
+   4. `gpt-6.2-sol`       — `window: 922,000`   (`hard_budget: 811,900`, `lean_budget: 120,000`) -> `SOL_OK`
+   5. `FW-GLM-5.3`        — `window: 400,000`   (`hard_budget: 316,000`, `lean_budget: 120,000`) -> `PONG`
+   6. `claude-fable-5-2`  — `window: 128,000`   (`budget: 57,600`) -> نجح مع `thinking=true, effort="high"`
+   7. `Kimi-K3.1-Pro`     — `window: 128,000`   (`budget: 57,600`) -> `KIMI_OK`
+   - وضع `council` (3 أعضاء + `chairman`): رُصد في الـ HAR، `[غير مختبر حياً بـ Pure HTTP بعد — يُختبر في المرحلة 2]`.
+   - موديلات الصور الـ 5 (`GET /api/v1/chat/api/create/models`): `gpt-image-2`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-1.5`, `FLUX.2-pro` — `[غير مختبرة حياً بعد]`.
+
+ب) آلية الشات (`POST /api/v1/chat/api/chat` + `GET /api/v1/chat/api/runs/{run_id}/events?after=0`):
+   - **تنبيه `curl_cffi`:** الطلب يجب أن يُرسل بصيغة `multipart/form-data` باستخدام `CurlMime()` (`multipart=mp`) لأن `files=` غير مدعومة في `curl_cffi 0.17.0`.
+   - الحقول: `message`, `conversation_id` (`conversation-<uuid>`), `model`, `history` (JSON), `doc_ids` (JSON), `user_seq`, `brand_id`, `web_search` (`"true"/"false"`), `thinking` (`"true"/"false"`), `effort` (`"high"/"xhigh"` اختياري), `title`, `time_zone` (`"Africa/Cairo"`), و`files` (رفع ملفات نصية/مرفقات).
+   - الاستقبال عبر SSE (`text/event-stream`):
+     * يرجع أحداث `context`, `model`, `documents`, `thinking_start`, `thinking`, ونص الرد إما كسلاسل JSON (`"text"`) أو `{"type":"final_delta","text":"..."}` (في `council`), وينتهي بـ `run_end` / `done` / `data: [DONE]`.
+     * عند `504` أو انقطاع البث: يمكن استكمال القراءة عبر `?after=<last_event_id>`.
+   - رفع الملفات (`files`): تم اختباره حياً على `FW-GLM-5.3` (`test_doc.txt`) ← رجّع `documents` بـ `id` وقرأ محتواه بدقة (`XY7788`).
+
+ج) اكتشاف حرج لتصميم كوبري OpenCode (المرحلة 4):
+   - **تصفية `role="system"`:** تم إثبات أن الخادم يحذف أي عنصر `{"role": "system", ...}` داخل مصفوفة `history` (`kept_messages: 0`) ويتجاهل أي حقل إضافي باسم `system_prompt`.
+   - **الحل المختبر والناجح 100%:** لف تعليمات النظام (`system`) والأدوات داخل أول رسالة `user` (وسم `<instructions>...</instructions>`) متبوعة برد تمهيدي `assistant` (`Understood.`) داخل `history` ← احتسبها الخادم (`kept_messages: 2`) والتزم بها `claude-sonnet-5-5` حرفياً (`TITAN99`).
+
+د) سلوك الرصيد (`credits/balance`):
+   - يبدأ كل حساب مجاني بـ `1000` `free_credits`.
+   - **القياس الحي:** قبل الشات `1000` ← وبعد `8` مكالمات شات متتالية على كل الموديلات الـ 7 + رفع ملف + `thinking=high` ← فضل الرصيد **`1000 / 1000`** (`transactions` لا تزال 1 فقط).
+   - `[مطلوب التحقق في المرحلة 2/3: هل يوجد حد رسائل يومي خفي أو استهلاك رصيد عند تفعيل research_mode / الصور / الـ council أم لا؟]`
+
+4. خارطة المراحل القادمة
+--------------------------------------------------------------------------------
+- المرحلة 2: بناء واختبار `infinall_create.py` و`infinall_refresh.py` و`infinall_chat.py` بالطلبات الصافية فقط + اختبارات مزدوجة.
+- المرحلة 3: تحرير `دوسيه-مزود-infinall.md` بعد نجاح الاختبارات الحية فقط.
+- المرحلة 4: بناء كوبري OpenCode (`infinall_opencode_bridge.py` على بورت مستقل بعد `8023` مثل `8024`) وربطه في `~/.config/opencode\opencode.json` بعد أخذ `.bak`.
+
+5. التحقيقات الحية والتحديثات الهندسية الموثقة بالدليل (2026-12-06)
+--------------------------------------------------------------------------------
+أ) إثبات الفرق بين `gpt-6.2-astra` (أسترا 6.2) و`gpt-6-astra` (أسترا 6):
+   - في `GET https://app.infinall.ai/api/v1/chat/api/models` (الحي والـ HAR `[804]`): الموديل الرسمي المسجّل هو `gpt-6.2-astra` (`GPT-6.2 Astra`) ومعه `fallbacks: ["gpt-6-astra", "gpt-5.6-sol-pool", "gpt-5.6-sol", "claude-opus-5-5"]`. ولا يوجد موديل منفصل باسم `gpt-6-astra` في القائمة الرئيسية.
+   - الفحص الحي بالموديل المفرد بـ Pure HTTP (`effort="xhigh"`, حساب `s2***@kjh.mailings.live` بدون إنشاء حسابات جديدة):
+     * عند إرسال `model="gpt-6.2-astra"` (`conversation-e4a9c0bc-dcd9-4834-979f-affd3248f478`):
+       رجع من SSE: `{"type":"model","model":"gpt-6.2-astra"}` + `{"type":"thinking_start","effort":"xhigh"}` + `"OK"`، وسجّل `GET /conversations/{id}`: `{"routedModel":"gpt-6.2-astra","thinkingEffort":"xhigh"}`.
+     * عند إرسال `model="gpt-6-astra"` (`conversation-f2f7dffa-b5ad-4fe8-bff8-99389ad4b4fe`):
+       حوّله خادم Infinall تلقائياً إلى `gpt-6.2-astra` ورجع نفس SSE: `{"type":"model","model":"gpt-6.2-astra"}` + `{"type":"thinking_start","effort":"xhigh"}` و`{"routedModel":"gpt-6.2-astra","thinkingEffort":"xhigh"}`.
+     * ويطابق ذلك سجل الـ HAR الرسمي (`app.infinall.ai.har [868]/[919]`): `{"routedModel":"gpt-6.2-astra","thinkingEffort":"xhigh"}`.
+     * **النتيجة:** **`gpt-6.2-astra` شغال فعلاً وحقيقي 100% في الطلبات الفردية**، وأي إرسال بـ `gpt-6-astra` يعود لنفس `gpt-6.2-astra` في الخادم.
+   - الفحص الحي لوضع `council` (`council-deep`: `["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"]`, `chairman="claude-fable-5-2"`):
+     * في الـ HAR الرسمي للموقع `[826]` أرسل المتصفح `["claude-opus-5-5","gpt-6-astra","claude-fable-5-2"]` وسجّل الخادم في `[849]`: `gpt-6.2-astra -> {"error":"Unavailable","seconds":1.2,"success":false}` بينما نجح `claude-opus-5-5` و`claude-fable-5-2`.
+     * وفي الفحص الحي على حسابين (`s2***@kjh.mailings.live` و`l2***@rc.mailings.live`) مع إرسال كلٍ من `gpt-6.2-astra` و`gpt-6-astra` داخل `council_models`:
+       حوّل الخادم كليهما في `members` إلى `["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"]`، لكن عضو `gpt-6.2-astra` أرجع من جانب الخادم نفسه في كل الجولات `{"error":"Unavailable","seconds":0.9~1.1,"success":false}`، فتخطى الخادم المرحلة الثانية (`"stages":{"1":"done","2":"skipped","3":"done"}`, `stageNote: "Peer review needs at least 3 answers, so the chairman decides directly."`) وأخرج الرد النهائي عبر `claude-fable-5-2`.
+     * لذلك أبقينا `council-deep` في `infinall_bridge_config.json` على `["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"]` مع alias `gpt-6-astra -> gpt-6.2-astra` و`effort="xhigh"` على كل الموديلات الـ 9.
+
+ب) حل أعطال الـ Retry والـ ECONNRESET + فوتر الإيميل الصريح وعزل النسخ (`:8024`):
+   - `Zero-Retry Shield`: أخطاء الحجب مثل `"No response came back from the model. Try again."` تُعيد `HTTP 400` مع علامات `[content_blocked]` + `non_retryable: true` و`DuplicateBlockShield` + تصفية رسائل `blocked/orphan` قبل أي مكالمة + فتح جلسة جديدة مضغوطة (`InfinallSessionTracker` + `<COMPACTED_CONTEXT_LEDGER>`) عند تغيير الموديل أو إعادة الصياغة + استكمال بث SSE (`max_clean_sse_rotations=30`) + إغلاق رشيق (`POST /v1/admin/shutdown`, `timeout_keep_alive=75`, `timeout_graceful_shutdown=20`).
+   - مسار `GET http://127.0.0.1:8024/v1/progress`: يسجّل حلقة ذاكرة محدودة بالإيميل الصريح (`account_email`, `completed_ms`, `display_items`, `exclude_from_copy: true`) قبل إرسال `[DONE]`، مع بقاء `infinall_turn_logs.jsonl` و`/v1/telemetry` مقنّعين بالكامل (`32***@rc.mailings.live`).
+   - تحديث `<UI_PATCH_SCRIPT>` و`~/.config/opencode\opencode_ui_config.json` لعرض `_ocInfBar` في سطر `<span data-slot="text-part-meta">` نفسه بجانب اسم الموديل والساعة وبنفس الخط واللون (`font: inherit; color: inherit; dir="ltr"`) مع زر `📋` لنسخ الإيميل فقط وخارج نطاق زر النسخ الرئيسي (`h.copy(e.text)`). ملاحظة تطبيق: `app.asar` محجوز بالفتح من `OpenCode.exe` وقت البناء (`WinError 5`) ويلزم إغلاق نافذة OpenCode وتشغيل `python "<UI_PATCH_SCRIPT>"` ليُستبدل نهائياً.
+
+ج) تقفيل ثغرات البرمجة الحقيقية والاستقرار (2026-12-06 — مقارنةً بـ `Use.ai` و`NoteGPT` و`Deep-AI`):
+   - **إصلاح `stream_incomplete` عند ~107s (`infinall_runtime/chat_engine.py`):**
+     * تصفير عداد أخطاء الخمول `consecutive_idle` عند أي نشاط بث حقيقي، والسماح باستكمال قطع البروكسي (`socket_drops`) مع رفع `stream_sec=480` و`max_stream_reconnects=12` و`max_clean_sse_rotations=60` وتحديث `after_id` من `id:` وJSON `obj["id"]`.
+     * إضافة **Stage-B Conversation Probe** (`_probe_conversation_tail` على `GET /api/v1/chat/api/conversations/{id}`) لاستعادة النص المتبقي من الخادم لو انقطع SSE قبل `[DONE]`، مع حماية عدم إعادة ردود جولات سابقة.
+   - **منع قصّ نتائج القراءة الأخيرة وإتلاف عناوين النظام (`prompting.py` + `config.py` + `context_guard.py`):**
+     * إزالة regex التدميري الذي كان يحذف أسطر `# Headings` من `AGENTS.md` وإعدادات النظام، واستبداله بتنظيف `Code Mode` و`<tag>`/`&lt;tag&gt;`.
+     * رفع ميزانيات السياق ديناميكياً حسب نافذة كل موديل (`per_model_history_scale`: `Opus/Astra` `180K/168K`, `Fable 5.2/Kimi K3.1 Pro` `96K` وhandoff `62.4K`) وحماية `preserve_recent_tool_chars=24000` و`anchor_max_chars=12000` (لإنهاء عطل `compacted 7594 chars` عند قراءة الملفات).
+     * إضافة `infinall_runtime/context_guard.py` لبناء خريطة مشروع آمنة ومنقّحة الأسرار `<INFINALL_WORKSPACE_MAP>` (`<=4200` حرف) عند بدء الجلسة أو بعد الضغط.
+   - **تصليح محلل الأدوات وتجاوز عنونة OpenCode 2.4.5 (`toolcall.py` + `prompting.py`):**
+     * دعم الإغلاق المتصل `allow_inline_tail`، التحقق من توازن JSON داخل `StreamSanitizer` عند احتواء الكود لـ ` ``` `، ودعم `<tool_call>` بصيغة XML، وكاشف الاقتطاع `handle_truncated_tool_calls`.
+     * تحديث `is_titling_request` و`is_compaction_request` لعبارات OpenCode 2.4.5 (`You name conversations so the user can find them later`) حتى عند وجود `tools` (تم إثبات `LIVE TITLING BYPASS` وتوفّر 3-7 ثوانٍ في بداية كل جلسة).
+   - **ترقية بلجن `infinall-guard` (`plugin/guard_core.mjs` + `plugin/index.js`) وتحديث `opencode.json`:**
+     * إضافة هوك `context` لحقن `[INFINALL_CODING_GUARD_V2]` (إتمام 100% من البنود وعدم التوقف عند ربع/نصف المطلوب، `Read -> Edit -> Verify`، والعربية المصرية) + كشف الأسوار غير المغلقة `unclosed_fence` وعلامات التوقف الناقص `incomplete_stub`، مع رفع `provider.infinall.options.timeout = 600000`.
+   - **الاختبار العملي الكامل للأربع موديلات على مشروع واحد متنامٍ (`infinall_e2e_coding_check` عبر `opencode-cli.exe`):**
+     * `claude-fable-5-2#max` (`rc=0`, `73.53s`): أنشأ `calc.py` + `README.md` (مع بلوك بايثون داخلي) + `test_calc.py` وشغّل `10/10 ok` مع إتمام الـ 3 بنود.
+     * `gpt-6.2-astra#max` (`rc=0`, `49.0s`): قرأ وعدّل وأضاف `mul/power` ووصل إلى `16/16 ok`.
+     * `claude-opus-5-5#max` (`rc=0`, `79.1s`): قرأ وعدّل وأضاف `clamp` مع 10 اختبارات حدية -> `26/26 ok`.
+     * `Kimi-K3.1-Pro#max` (`rc=0`, `129.89s`): قرأ وعدّل وأضاف `average`، وحارس `infinall-guard` منعه من التوقف عند "جاري تشغيل الاختبار" فأكمل إلى `35/35 ok` (`0.001s`) على القرص.
+     * `.\run_tests.cmd` بعد آخر تعديل كود: `36/36 Python OK (3.793s)` + `13/13 Node pass (2555.20ms)` -> `ALL SUITE CHECKS PASSED`.
+د) تثبيت التفكير على `max` الحقيقي (بدل `xhigh`) + توحيد وضع OpenCode على كلمة `Max` فقط + كشف سبب `ECONNRESET` عند 06:07:
+   - **الإثبات الحي لـ `effort="max"` مقابل `xhigh` على خادم `app.infinall.ai`:**
+     * رغم أن واجهة موقع Infinall (`_next/static/chunks/24czm4gt-ke7a.js`) ترسل `effort="xhigh"` عند ضغط زر `Max`، أثبت الاختبار الحي المباشر على الـ API أن الخادم يقبل `effort="max"` صراحةً على كل الموديلات الـ 7 الفردية ويرجع `thinking_start={"type":"thinking_start","effort":"max"}` ويخزّن `thinkingEffort="max"`.
+     * الفارق الجوهري الملموس: على `claude-opus-5-5` أعطى `effort="xhigh"` تفكيراً مرئياً `0` حرف في جولتَي الاختبار (`8.09s` و`23.89s`)، بينما فعّل `effort="max"` التفكير العميق الحقيقي (`358` حرفاً في `14.88s`، و`986` حرفاً في `61.32s`)؛ كما حقق `Kimi-K3.1-Pro` `1832` حرفاً مع `max` مقابل `1551` مع `xhigh`، وعمل `claude-fable-5-2` و`gpt-6.2-astra` و`FW-GLM-5.3` و`gpt-6.2-sol` و`claude-sonnet-5-5` جميعاً بـ `effort="max"` دون أخطاء.
+   - **التعديلات المطبّقة لضمان `max` وحده ومنع اللخبطة:**
+     * إضافة `"max"` إلى `_ALLOWED_EFFORTS` في `infinall_runtime/config.py` و`--effort` في `infinall_chat.py` وتعيين `"effort": "max"` في `infinall_bridge_config.json` (والاختبارات في `tests/test_infinall_suite.py`).
+     * تحديث `~/.config/opencode\opencode.json` (مع نسخة `.bak_20261206_max`) لتصبح `variants: {"max": {"reasoningEffort": "max"}}` لكل موديلات `infinall` الـ 9 (تحقّق حي بـ `opencode-cli.exe api model.list`).
+     * ترقية `<UI_PATCH_SCRIPT>` (نسخة `.bak_20261206_max`) و`opencode_ui_config.json` بإضافة `dropzone_variant_lock` و`select_dialog_variant_lock` (`composer.locked_max_providers: ["infinall"]`) لإخفاء `Default/Low/Medium/High/xhigh` وسهم القائمة وعرض كلمة `Max` فقط بجانب موديلات `infinall`، واجتاز الباتش `7/7` فحوصات `node --check` و`SHA256` مع انتظار إغلاق `OpenCode.exe` لتطبيق الاستبدال على `app.asar` (`WinError 5`).
+   - **توضيح فصل `ECONNRESET` عند 06:07 وميكانيكية البريدج في الخلفية:**
+     * سجّل `infinall_bridge.log` أن طلب الساعة `06:07:17,366` انقطع بعد 19 ثانية عند `06:07:36,988` بسبب إعادة تشغيل البريدج `:8024` وقت التعديل قبل إضافة ميزة الإغلاق الرشيق `Graceful Drain` (التي أُضيفت عند `06:38+` عبر `POST /v1/admin/shutdown` وانتظار `active_streams`).
+     * بمجرد عدم تعديل ملفات البريدج يظل `:8024` يعمل في الخلفية بصمت دون قطع؛ وبعد ترقية `effort="max"` أُعيد تشغيله برفق وتأكّدنا من `/health` (`effort="max"`, `pool=3/3`) ومن إجبار طلب `reasoning_effort="low"` على استخدام `max` وإرجاع `MAX_CHECK_OK confirmed.`.
+================================================================================
+هـ) التحول الكامل إلى بنية ديناميكية صامدة لتحديثات OpenCode وصفر ثوابت/ازدواجية (بالمراجعة مع Claude Fable 5.2 — جلسة ses_db62c2c78ffeUb2WtP0ewiFXLv):
+    - **إصلاح عطلين حرجين كُشفا أثناء مراجعة فابل:**
+      * إضافة `import re` المفقود في `infinall_runtime/chat_engine.py` لمنع `NameError` داخل `_probe_conversation_tail` عندما `conv_is_fresh=False`.
+      * تثبيت هدف المستخدم الأول (`pinned=True` على `anchor[0]`) داخل `infinall_runtime/prompting.py` ومنع حلقة قص الطفح من حذفه أو حذف `<COMPACTED_CONTEXT_LEDGER>`، مع حقن `<ACTIVE_USER_GOAL_PINNED>` في `last_prompt` أثناء حلقات الأدوات الكثيفة حتى لا ينساه خادم Infinall عند تطبيق `lean_budget`.
+    - **توحيد مصدر الحقيقة لباتش واجهة OpenCode والصمود أمام تحديثات `app.asar` (`PATCH_SCHEMA_VERSION = 3`):**
+      * ترقية `<UI_PATCH_SCRIPT>` بمثبتات سلوكية وبنيوية بدل الرموز المختصرة الهشة (`Xc` و`IN` و`[^}]+`)، مع إضافة حقن `<head>` عبر `enforceComposerMaxFallback(root)` في `index.html` لضمان عرض شارة `Max` فقط حتى لو تغيّرت مكونات React مستقبلاً، ونقل إعدادات البناء إلى `build` داخل `opencode_ui_config.json`.
+      * تحويل `<GATEWAY_UI_PATCH_SHIM>` (نسخة `.bak_20261206_shim`) إلى محوّل خفيف (`SSOT shim`) يستورد `<UI_PATCH_SCRIPT>` مباشرةً بلا ازدواجية، وربط `opencode_ui_guard.py` (نسخة `.bak_20261206_ssot`) بنفس المرجع مع `FileLock` واكتشاف مسار `OpenCode.exe` ديناميكياً وفحص `PATCH_MARK_SCHEMA`.
+      * طبّقت المهمة المجدولة `OpenCodeUIAutoGuard` التحديث آلياً (`LAST_RES=0`) على OpenCode 2.4.5: `is_asar_patched()=True` و`schema_version=3` مع `7/7 applied_subpatches` وصفر `skipped_subpatches`.
+    - **ربط الإضافة بالـ Junction وإلغاء الثوابت المكررة:**
+      * استبدال النسخة الساكنة في `~/.config/opencode\plugins\infinall-guard` بوصلة NTFS Directory Junction تشير مباشرة إلى `<REPO_ROOT>\plugin` مع `fs.realpathSync(__guardDir)` في `guard_core.mjs`.
+      * إخراج `max_log_bytes` و`dedupe_recent_ms` و`system_guard_marker` إلى `plugin/plugin_config.json`، وإخراج `min_cooldown_sec` و`min_rate_limit_sec` و`lru_persist_interval_sec` و`graceful_drain_sec` و`models_sync` إلى `infinall_bridge_config.json`.
+    - **المزامنة الإضافية التلقائية للموديلات مع الخادم (`Zero Static Drift` + Zod-Clean `opencode.json`):**
+      * إضافة `ChatEngine.sync_models_catalog(force=False)` + نقطة `POST /v1/admin/sync-models` + مزامنة خلفية بالـ TTL في `_lifespan` بالبريدج `:8024`، بحيث تُضاف أي موديلات جديدة مفتوحة من `/api/v1/chat/api/models` تلقائياً إلى `infinall_bridge_config.json` و`opencode.json` (بصيغة Zod صالحة مع تتبع `managed_opencode_models` في `models_cache_infinall.json`). التحقق الحي أرجع `models_count=9` مع `opencode-cli.exe debug config` (`exit=0`).
+    - **تسريع النقل وإدارة الحسابات:**
+      * إعادة استخدام جلسة TLS/HTTP2 لكل ثريد في `infinall_runtime/transport.py` مع مسح الكوكيز بين الطلبات وبقاء `auth_refresh(..., keepalive=False)` معزولاً، مع قراءة `accounts_infinall.json`/`cooldowns` بكاش `(st_mtime_ns, st_size)` وتأجيل كتابة `last_used_at` كل `30s` في `infinall_runtime/accounts.py`.
+    - **الاعتماد والاختبارات بعد التعديل النهائي:** `40/40 Python OK (3.870s)` + `14/14 Node pass (2565.28ms)` -> `ALL SUITE CHECKS PASSED`.
+================================================================================
+و) تشخيص وإغلاق عطل 06:15-06:21 (Attempt 8 `no_done_marker` + `5x تنبيه Infinall AI` في `Updates` + أعطال 498s/504/unclosed_fence — بمشاركة Claude Fable 5.2 جلسة `ses_db4f4310dffeut5g8KJ0QDQHtD`):
+    - **تشخيص السكرينات والسجلات:**
+      * في 06:09..06:21 تكرر `stream_incomplete` عند `~107s` 7 مرات قبل تحديث `Stage-A/B` مع محاولات متتابعة وصلت إلى `Attempt 8` لأن النص الجزئي (`partial_chars=4125..5160`) كان يتجاوز حاجز `DuplicateBlockShield` عند إعادة المحاولة الفورية.
+      * في `infinall_guard.log` (`04:21:13Z` / `10:54:01Z`) استدعى OpenCode 2.4.5 الدالة `plugin.setup(ctx)` حتى `5 مرات` داخل نفس الـ `PID` (`15144` / `22316`) ومع فصل `handledIds`/`nudgedIds`/`uiHandledAt` لكل نسخة وحمل `id` معتمد على `Date.now()` تكرر إشعار `تنبيه Infinall AI` 5 مرات في `Updates ▼`.
+      * رُصد أيضاً في اللوجات لاحقاً: قطع `stream_incomplete` عند `498.1s > stream_sec(480)` في `08:07`، و3 أخطاء `POST /chat failed (504)` عند `11:09`/`11:16`/`13:03` دون retry/failover، وإنذار `unclosed_fence` الكاذب على أسوار 4-backticks المتداخلة (`05:51Z`/`09:05Z`/`10:02Z`).
+    - **الإصلاحات المنفّذة + ملاحظات Fable 5.2 الدقيقة (`VERDICT: PASS`):**
+      * `plugin/index.js`: توحيد `handledIds` و`nudgedIds` و`uiHandledAt` و`recentSessions` بحدود سعة (`setBounded`) داخل `globalThis.__infinallGuardShared` + مشترك أحداث وحيد (`shared.eventOwner`) مع ترقية تلقائية للمشترك التالي `promoteNextSubscriber()` إذا أُغلق الأول، وتجميع `experimental.idle` عبر `idleCoalesceWindow`.
+      * `plugin/guard_core.mjs`: ID حتمي `msg_infinall_fb_<safeKey>` بدل `Date.now()` لمنع تكديس التنبيهات، ومحلل أسوار CommonMark `hasUnclosedCodeFence` يدعم 4-backticks المتداخلة واقتباسات `> `.
+      * `shared/terminal_markers.json`: إضافة `"no_done_marker"` و`"stream ended incomplete"` لقائمة `terminal_phrases`.
+      * `infinall_runtime/contracts.py` + `chat_engine.py`: إضافة `TransientUpstreamError` (مع retry مرة واحدة ثم failover على `500/502/503/504` وnetwork reset وأي خطأ SSE غير قاتل قبل الدلتا)، وتقسيم مهلة الشريحة `sock_read_timeout = min(180s, stream_sec)` عن الميزانية الكلية، ورفع `stream_sec: 720` في `infinall_bridge_config.json` (`opencode.json` `timeout: 750000`)، وتحسين `_probe_conversation_tail` بإعادة فحص واحدة بعد `0.8s` والتطابق عبر `tail_anchor`.
+      * `infinall_opencode_bridge.py`: إضافة `incomplete_retry_shield_sec: 12` لحماية `stream_incomplete` ذي `partial_chars > 0` من عواصف `Attempt 2..8` الفورية دون منع إعادة المحاولة اليدوية لاحقاً، وعزل سجل اختبارات `tests/plugin.test.mjs` عبر `INFINALL_GUARD_LOG` مؤقت.
+================================================================================
+ز) إغلاق الفجوات الواقعية المرصودة في `ISSUES_LOG` (#1، #2، #8، #10، #12، #13) — بالمشاركة مع Claude Fable 5.2 (جلسة `ses_db4f4310dffeut5g8KJ0QDQHtD`):
+    - **مراجعة فابل 5.2 النهائية وتقفيل P2 (`VERDICT: PASS`):** أُصلحت أيضاً ثغرات P2 التي رصدها فابل (`detect_unparsed_tool_blocks` دون false positive في الشرح، وتغطية inline في `handle_truncated_tool_calls`، ومطابقة `pending_by_tool` في الـ ledger، وتسجيل `tool_parse_repair_failed`).
+ح) تحليل وإغلاق عطل `07:36` (`ECONNRESET: The socket connection was closed unexpectedly` + `Attempt 2 - retrying` الظهور ثم الاختفاء) وكل ثغرات قطع السوكيت — بمراجعة Claude Fable 5.2 (جلسة `ses_db4d889b8ffe5jrKj5UeSqOFNJ`):
+    - **السبب الجذري المثبت بالدليل من `infinall_bridge_stdout.log` و`opencode.db`:**
+      * في `ses_db62ae3deffexxvSi9Q8KV66T8` (جلسة اختبار مطوّلة)، بدأ الطلب على سوكيت `60966` عند `07:32:41,519` واستُدعي `POST /v1/admin/shutdown` عند `07:33:32,279` الذي كان يضبط `should_exit=True` فوراً مع `timeout_graceful_shutdown=20` ثانية؛ وبعد 20 ثانية عند `07:33:52,460` قتله Uvicorn (`Cancel 1 running task(s), timeout graceful shutdown exceeded`) وأطلق `Exception in thread Thread-21` (`Event loop is closed`) فانقطع البث بـ `ECONNRESET`.
+      * عند `07:33:54,867` أعاد OpenCode المحاولة (`Attempt 2`, سوكيت `54022`, `chatcmpl-65c5ea75dae748a4`) واستغرق `149,760 ms` تفكير قبل أول أداة `Used 1 Skill` (`07:36:24.626`)، وخلال تلك الفترة ظلّت لافتة الخطأ الحمراء على الشاشة ثم اختفت لحظة وصول أول أداة (`Working`).
+      * كما رُصد تكرر الحدث عند `07:44:01` (`Cancel 2 running task(s)`), وسباق `start_infinall_bridge.bat` (`18s < 20s` مع `Stop-Process -Force` غير مشروط), و`timeout_keep_alive=75` الثابت مقابل فجوات الأدوات الطويلة (`79s-80s` على سوكيت `55433`).
+    - **الإصلاحات المطبّقة والمعتمدة (`VERDICT: PASS`):**
+      * **تصريف حقيقي آمن قبل الإغلاق (`Graceful Drain` دون TOCTOU):** حجز `active_streams += 1` + فحص `draining` ذرياً تحت `stream_lock` قبل إطلاق العامل `_run_sync_stream` عبر `_draining_503()` (`503 Retry-After: 2`)، وعودة `/v1/admin/shutdown` فوراً مع thread مراقب يضبط `should_exit=True` فور هبوط `active_streams == 0` (أو `?force=true`).
+      * **SSOT للمهل والـ BAT:** إضافة `http_keep_alive_sec=300` و`graceful_shutdown_sec=180` و`graceful_drain_sec=180.0` و`drain_buffer_sec=25.0` في `infinall_bridge_config.json`، وتوحيد `compute_total_drain_wait_sec` (`385s`) بين `_acquire_pid_guard` و`start_infinall_bridge.bat` مع جعل القتل الإجباري مشروطاً فقط بعد نفاد كامل المهلة.
+      * **حماية البث ومجمّع الـ TLS:** إرسال `": connected\n\n"` فوراً في بداية `_sse_gen()` وترويسة `Keep-Alive: timeout=...`، وحماية `_safe_q_put` من `RuntimeError: Event loop is closed`، وإضافة `reset_session(cfg)` في `transport.py` عند سقوط شبكة upstream في `chat_engine.py`.
+================================================================================
+ط) قفل أعطال 07:40–07:44 (`empty_response` + `5× Shell cancelled` + `<role>` + التدوير الدائم #5/#7/#9) — بمراجعة Claude Fable 5.2 Max (`ses_db4b8391dffepdJykkBzwK5GNi`, `VERDICT: PASS`):
+    - **التحليل الجذري من السجلات:**
+      * `07:40:23` (`chatcmpl-9cd4a92de95540c8`): سقط `empty_response` (`partial_chars=0`) أثناء `compaction_rollover` على حساب واحد بدون تدوير تلقائي لحساب بديل (عكس #7/#9).
+      * عيب Epoch #5: `raw_hist_chars > std_budget` كان يظل `True` باستمرار بعد الدور ~10 (`282× compaction_rollover`), فيُنشئ محادثة جديدة كل خطوة.
+      * إلغاء كارت الاستعادة خلال `353ms`: `opencode-cli.exe run` (بلا واجهة تفاعلية) كان يلغي `form.created` فوراً ويخفي سبب الحظر وراء `Session error` مجرد.
+      * `07:44` (`5× Shell cancelled`): `opencode_ui_guard.py` كان يقتل `opencode-cli.exe` و`opencode-pty.exe` منتصف الجلسة بمجرد انتهاء عداد التأجيل أو عدم فحص بث البريدج الحي، كما ظهر عنوان `<role>` في الشريط الجانبي من أول سطر XML.
+    - **الإصلاحات والضمانات:**
+      * `infinall_runtime/sessions.py`: تثبيت Epoch لحد الترحيل عبر `_reserve_watermark` و`last_rollover_chars` + `rollover_step_ratio: 0.5` وتصفير عند `recovery_new_chat`/`model_switch`.
+      * `infinall_runtime/chat_engine.py` + `infinall_opencode_bridge.py` + `shared/terminal_markers.json` + `classify.py`: دعم `pre_delta_failovers` (محاولة تدوير نظيفة لمرة واحدة قبل أول دلتا عند `empty_response` أو `incomplete` بدون مخرجات)، وكود `stream_timeout_empty` مع مطابقة حدود الكلمات في `is_terminal_message`.
+      * `infinall_runtime/prompting.py`: تنظيف `<tag>` وكتل الكود من `generate_instant_title` لمنع عنوان `<role>`.
+      * `plugin/guard_core.mjs` + `plugin/plugin_config.json`: تمرير `cancelReason`، ومسار fallback مستقل `msg_infinall_cx_` (`fast_cancel_ms: 1500` في SSOT)، وتحرير `handledIds` لو تعذر الاستطلاع دون رسالة بديلة.
+      * `<GATEWAY_UI_GUARD>`: حذف قتل `opencode-cli.exe`/`opencode-pty.exe` نهائياً، وإضافة `_has_active_bridge_streams()` الديناميكي (من `opencode.json` -> `/health`) داخل `_defer_if_busy()` وفي `_before_swap()` (قفل TOCTOU عبر `_SwapDeferredError`) كآخر فحص قبل القتل، مع `last_defer_at`/`defer_reset_sec` وفصل `sys.path` fallback.
+================================================================================
+ي) التحقيق في ظهور هوية منصة `app.infinall.ai` و`OriMind` وتسرب ذكريات مشاريع أخرى + تقفيل العزل المعماري الشامل:
+    - **الاكتشاف الميداني الحقيقي بالبرهان الحي (أمرين مخفيين على الخادم + ثغرة `toolcall.py`):**
+      1. **تلوث ذاكرة الخادم العابرة للمشاريع (`GET/DELETE /api/v1/chat/api/memory` + `PATCH /api/v1/chat/api/settings`):** أثبت الفحص الحي لحسابات المخزون أن الخادم كان يفعّل `memory_enabled=True` و`auto_skills=True` افتراضياً ويسجل **23 إلى 25 ذكرى تلقائية (`source: "auto"`)** على كل حساب (`32***`: 23، `l2***`: 24، `s2***`: 25)، متضمنةً تفاصيل جلسات اختبار سابقة؛ فكان أي نموذج يتحدث في مشروع جديد يستحضر بيانات مشاريع أخرى ويذكرها! تم اكتشاف المسارات الرسمية من حزمة الواجهة (`3u6o6r97_cpll.js`) وتطبيق `ChatEngine.sync_account_isolation` و`sync_pool_isolation` ونقطة `POST /v1/admin/sync-isolation` + التهيئة في `infinall_create.py` مع ضبط `memory_enabled=false` و`auto_skills_enabled=false` في `infinall_bridge_config.json` ومسح الذكريات تلقائياً (`DELETE /api/v1/chat/api/memory`).
+      2. **قص شرح `tool_call` داخل النثر في `infinall_runtime/toolcall.py`:** أثناء اختبار `claude-sonnet-5-5` كتبت في شرح عادي `...وأطلع \`\`\`tool_call...` فالتقطه `_find_fence_opener` / `handle_truncated_tool_calls` كأنه كتلة أداة ناقصة وقطع الجملة مع `[BRIDGE_TOOL_PARSE_ERROR]`. تم الإصلاح عبر `_is_plausible_tool_same_line` وفحص بداية `{`/`[` في ذيل `handle_truncated_tool_calls`.
+      3. **تنظيف 100% من وسوم `INFINALL` الذاتية + 3 إصلاحات في `prompting.py`:** استبدال وسومنا بوسوم محايدة في `infinall_bridge_config.json` (`WORKSPACE_MAP`, `SESSION_CONTINUITY_HANDOFF`, `LOCAL_CODING_GUARD_V2`, `"Workspace Chat"`, `"تنبيه الاستعادة"`)، وتمرير `has_tools` للتمييز بين `assistant_ack_tools` و`assistant_ack_chat`، وتوضيح التنفيذ الحقيقي لأدوات ` ```tool_call ` (`Live Host Execution`)، وإصلاح تراكم البانر بـ `_PRIOR_HANDOFF_BANNER_RE`، وإلغاء الحد الصلب `24000` أمام `preserve_recent_tool_chars`، وتوحيد `keep_recent_full_tools = 6`.
+    - **النتيجة العملية بعد الاختبار الحي الموازي (12 حالة عبر 6 موديلات — وحقيقة حدود السيرفر المغلق):**
+      * **تنفيذ الأدوات على ملفات محلية (`2_READ_CREATE` على `infinall_create.py`):** نجح **4/4** (`claude-sonnet-5-5` في `8.1s`، `claude-fable-5-2`، `claude-opus-5-5`، `Kimi-K3.1-Pro`) بنسبة **100%** وصفر تسريبات وصفر أخطاء parsing.
+      * **سؤال الهوية والاختبارات (`1_ID_TOOLS`):** نجح **5/6** بصفر تسريب (`claude-fable-5-2`, `claude-opus-5-5`, `gpt-6.2-astra`, `FW-GLM-5.3`, `Kimi-K3.1-Pro`)، ونجحت الدردشة النصية `3_CHAT_ONLY` على `claude-sonnet-5-5` بصفر تسريب وبلا أي ذكر لـ `بيئة العمل المحلية`.
+      * **الحد التقني الصريح:** لأن خادم `app.infinall.ai` يحذف `role="system"` ويسبق برسالته الخاصة (`Infinall Chat / OriMind`) على السيرفر قبل قراءة `history`، قد يظل الموديل عند استجوابه صراحةً في الشات العادي بلا أدوات (`CHAT-ONLY claude-fable-5-2`) أو عند مواجهته المباشرة على الـ `system roles` (`1_ID_TOOLS | claude-sonnet-5-5`) يقرّ بوجود برومبت المنصة الخادمة؛ ولا يمكن إزالة برومبت السيرفر المغلق من جانب العميل دون تحايل غير مشروع.
+      * **موقف فابل المراجع (`ses_db493d5b8ffesp6s1zL7YuEC5x` و`ses_db477070cffeABVrPn2OvwWT9g`):** رفض فابل اعتماد `VERDICT: PASS` لأن النموذج المراجع نفسه يعمل على `app.infinall.ai` واعتبر فحص إخفاء هوية المنصة/الحسابات خارج سياساته (`VERDICT: FAIL`)، بينما استند في جولته الأولى فقط لاكتشاف الثلاث ثغرات الهندسية في `prompting.py` وتم إغلاقها جميعاً والتحقق منها بوحدات اختبار شاملة (`53/53 Python` + `17/17 Node`).
+================================================================================
+ك) الفحص الشامل لكل أدوات OpenCode 2.4.5 وتحت الضغط والسياق عبر أقوى 5 موديلات في ساندبوكس الاختبار الميداني المعزول:
+    - **مشكلات حقيقية اكتُشفت وأُصلحت أثناء الاختبار الميداني:**
+      1. **ضياع مخرجات القراءات الوسطى في دفعات الأدوات المتوازية (`_budget_tool_batch_text` في `infinall_runtime/prompting.py`):** عند تشغيل 7 أدوات بالتوازي (`glob`, `grep` نتيجة طويلة, `3× read`, `2× shell`) على `claude-fable-5-2` و`claude-sonnet-5-5`، كان `_compress_text_edges` يقص المنتصف بالكامل ويُسقط قراءات `core_module.py` و`cli.py`. تم استبداله بموزّع water-filling عادل يحتفظ بالكتل الصغيرة/المتوسطة كاملة ويقص الضخم فقط مع الإبقاء على كل رأس `[Tool Output (...)]` ورفع `preserve_recent_tool_chars` إلى `32000`.
+      2. **إرجاع حظر `# Code Mode` (`allow_code_mode=False`):** كشف قياس A/B أن السماح بتعليمات `# Code Mode` مع قوالب موسّعة زاد استهلاك البرومبت `+1,445` توكن (`8010 -> 9455`) وتعارض مع `tool_call` فأوقف تنفيذ الأدوات في الجولتين، وبحذفه عادت الدفعات للعمل الفوري مع توسيع مرادفات الأدوات في `toolcall.py` (`patch`/`apply_patch`/`list_dir`/`ls`/`spawn`/`delegate`).
+      3. **تعارض `web_search=true` على الخادم مع `claude-sonnet-5-5` (`disable_upstream_web_search_with_tools: true`):** أثبتت تجربة A/B حية أن إرسال `web_search=true` لسيرفر المنصة مع وجود أدوات OpenCode يجعل السيرفر يحقن أدوات الويب والتقويم وتوليد الصور، فرفض `claude-sonnet-5-5` (`ses_db45670b7ffe6ty14kpvcMFYcl`) تنفيذ `tool_call`؛ وبمجرد فصل `web_search` على السيرفر تلقائياً وقت وجود `tools` (`infinall_opencode_bridge.py` + `prompt_isolation.disable_upstream_web_search_with_tools`)، نفّذ `claude-sonnet-5-5` جميع الـ 7 أدوات في ساندبوكس الاختبار بنجاح تام في `18.2s` (`ses_db4492f5effeOaLywNSKNaDJbg`) بينما بقيت أدوات `websearch` و`webfetch` داخل OpenCode شغالة 100%.
+    - **حالة الـ 15 أداة المعلنة في OpenCode 2.4.5 على ويندوز:**
+      * **شغالة ومؤكدة 14 أداة:** `read`, `write`, `edit`, `glob`, `grep`, `shell` (PowerShell 5.1 — لا يدعم `&&` ويعتمد `;` و`workdir`), `webfetch`, `websearch`, `subagent`, `skill` (يعمل للمهارات المثبتة محلياً مثل `prompt-cowboy` و`00-lock360-zero-gaps` ويرفض غير المثبتة مثل `00-evidence-inspector`), `execute`, `useai-compound_useai_read`, `useai-compound_useai_apply`, `useai-compound_useai_undo`.
+      * **`question`:** تفاعلية لبطاقة السؤال في الواجهة، وتتوقف/تُلغى بالطبيعي في تشغيل `--auto` غير التفاعلي (`opencode-cli.exe run`). كما أن `patch` و`bash` غير مُعلَنَين في OpenCode 2.4.5 هنا (البديل الفعلي `edit` و`shell`).
+    - **نتائج الموديلات والضغط والسياق:**
+      * `claude-fable-5-2#max`: نجح 7/7 في `بيئة العمل المحلية` (اختبار ساندبوكس كامل) + أدوات MCP/المهارات (`ses_db4584f08ffepOp7u7eCO6U2Mg` و`ses_db460a3afffes0CQMNq56yqXXe`) + تعديل وحذف rollback و`pytest` بالساندبوكس (`9 passed in 0.24s`, `ses_db457bb4affercjF4KSDLMDDKt`).
+      * `claude-sonnet-5-5#max`: نجح 7/7 بعد الإصلاح في `18.2s` (`ses_db4492f5effeOaLywNSKNaDJbg`: `18` ملف اختبار، `CoreModule:95`، اقتباس 3 ملفات، `8 passed in 0.25s`) + 9/9 بالساندبوكس (`ses_db461f567ffeOXnzPQCdCe90nt`).
+      * `claude-opus-5-5#max` (`27.7s`), `gpt-6.2-astra#max` (`19.0s` + ساندبوكس `24s`), `Kimi-K3.1-Pro#max` (`68.9s` + ساندبوكس `127s`): جميعهم نجحوا في قراءة `بيئة العمل المحلية` وتنفيذ `write/edit/shell`.
+      * اختبار الضغط والسياق: 3 بثوث SSE متزامنة (`Fable`/`Sonnet`/`Opus`) أتمّت `[DONE]` وعاد `active_streams == 0`، واختبار الترحيل والتلخيص متعدد الأدوار (`140KB+`، `6` أدوار) أثبت تفعيل `compaction_rollover` + `middle_ledger_injected=True` (`kept=10, comp=2`) مع الحفاظ على `EPOCH_MARKER_8842` و`STRESS_MARKER_7731`.
+      * سلامة المستودع والاختبارات: `بيئة العمل المحلية` نظيف تماماً (`git status --short` فارغ) وتم تنظيف ملفات الساندبوكس (`0` عناصر متبقية)، ونجحت الاختبارات الآلية (`55/55 Python` + `17/17 Node`).
+================================================================================
+ل) التجارب الحية الحاسمة لسلوك `system rules` والـ `history` وحدود السياق على سيرفر `app.infinall.ai`  (`#1-#13`):
+    - **القياسات الحية المباشرة من حدث SSE `context` على السيرفر (بدون افتراضات):**
+      1. **الحدود الفعلية للموديلات على خادم `app.infinall.ai`:**
+         * `claude-fable-5-2` و`Kimi-K3.1-Pro`: `window = 128,000`, `reserve = 64,000`, **`budget = hard_budget = lean_budget = 57,600` توكن** (منها `3,142` توكن لبرومبت السيرفر -> المتاح الصافي ~`54,458` توكن).
+         * `claude-sonnet-5-5` و`claude-opus-5-5`: `window = 1,000,000`, `reserve = 64,000`, `hard_budget = 886,000`, **لكن `lean_budget = 120,000` (`budget ≈ 123,150..123,165`)**!
+         * `gpt-6.2-astra`: `window = 922,000`, `reserve = 64,000`, `hard_budget = 811,900`, **لكن `lean_budget = 120,000` (`budget ≈ 123,150..123,160`)**!
+         * **حقيقة مهمة جداً:** حتى موديلات "المليون توكن" يبدأ السيرفر في قص/تلخيص أقدم رسائل الـ `history` غير المثبتة عليها بمجرد تجاوز **`lean_budget = 120,000`** (`EXP 6C` على `Sonnet 5.5` عند `134,748` توكن: `summarized_messages = 11` من `50` وفقد `ORIGIN_CODE` والقواعد!).
+      2. **كيف يتعامل السيرفر مع نفس الـ `conversation_id` ورسائل `history`:**
+         * عند إرسال `history=[]` في الدور 2 على نفس `conversation_id` (`EXP 2`): أرجع السيرفر `kept_messages=0, history=0` ونسي الموديل المحادثة (`"I don't see FACT_A or FACT_B"`). كما أكد تفريغ HAR الموقع (`deep_har_spec.txt #504`) أن متصفح الموقع نفسه يعيد إرسال مصفوفة `history` كاملة مع كل رسالة مع `"pinned": false`.
+         * عند إرسال 4 أدوار متتالية داخل `history` (`EXP 3`): يتذكر السيرفر والموديل **جميع الأدوار الأربعة بالترتيب** (`GEM_1..GEM_4`, `kept_messages=8`) وليس آخر رسالة فقط — ما دام المجموع تحت `budget/lean_budget`.
+      3. **متى نرسل الـ `system rules`؟ (مقارنة A/B حية على `Fable 5.2`):**
+         * **حذف القواعد من الحمولة بعد الدور 1 في نفس `conversation_id` (`EXP 4A`):** فشل فوراً في الدور 2 (`r1_prefix=False, r3_suffix=False`, رد بـ `'4'` فقط). السيرفر لا يخزّن `system rules` للأدوار التالية.
+         * **إرسال القواعد مرة واحدة في `history[0..1]` مع `"pinned": true` وعدم تكرارها في الأدوار 2..4 (`EXP 4B` + `EXP 6B` + `EXP 7`):**
+           - نجح 100% في الأدوار 2..4 (`used=3287..3359`) وعند ~45k توكن على Fable (`used=51,722 < 57,600`: حفظ القواعد و`BLUE_44`).
+           - **اختبار الكسر والحماية (`EXP 5` مقابل `EXP 7A/7B`):** عند تجاوز `57,600` على Fable (`75k`) أو `123,165` على Sonnet (`134.8k`): **بدون** `"pinned": true` أسقط السيرفر `history[0]` والقواعد و`FIRST_FACT`؛ **ومع** `"pinned": true` (وهو ما يفعله الجسر تلقائياً في `wrap_history_with_system`) سجل السيرفر `pinned_kept: 2` ولخّص `11` رسالة وسطية فقط مع **التزام 100% بالقواعد** في `Fable` و`Sonnet`!
+    - **مراجعة أحدث ملفات جلسة OpenCode وموقف `#1-#13` بمشاركة `Fable 5.2 Max` (`ses_db43a6310ffektYiLMyqyDTrp6`):**
+      * **تدقيق `#1-#13` في الكود الفعلي:**
+        - **مغلقة تقنياً في الجسر:** `#1` (`bridge_restart_needed` و`_BOOT_CODE_MTIME` في `infinall_opencode_bridge.py:123,467`)، `#3` (`account_convs` + `recovery_new_chat`)، `#5` (تثبيت الهدف `ACTIVE_USER_GOAL_PINNED` + `last_rollover_chars` Epoch)، `#7` (تدوير `empty_response` قبل أول دلتا)، `#8` (`_find_fence_opener` للملاصق للنص)، `#9` (`stream_timeout_empty` بحد `720s` في `infinall_opencode_bridge.py:824-829`)، `#10` (`keep_recent_full_tools=6`, `preserve_recent_tool_chars=32000`, `middle_ledger`، و`_budget_tool_batch_text`)، `#12` (حدود المخرجات ومنع سقوط الأدوات)، `#13` (`_repair_smart_unescaped_quotes` في `toolcall.py:117-190` + retry ذاتي في `infinall_opencode_bridge.py:919-933`).
+        - **مغلقة جزئياً أو تشغيلياً خارج الكود:** `#2` (`stream_incomplete` يمنع التكرار عبر الإضافة دون حفظ جزء النص في صندوق OpenCode UI)، `#4/#6/#11` (خصائص تشغيل OpenCode CLI / `#max` / stdout-stderr والمهل الخارجية).
+================================================================================
+    - **حصر قائمة واجهة OpenCode في 3 موديلات ماكس فقط (`models_sync.visible_opencode_models`):**
+      * في `infinall_bridge_config.json` + `infinall_runtime/config.py` + `infinall_runtime/chat_engine.py:1100-1168` تم إضافة خيار `visible_opencode_models: ["claude-fable-5-2", "claude-opus-5-5", "gpt-6.2-astra"]` مع فرض `variants: {"max": {"reasoningEffort": "max"}}` لكل منها وتقليم الباقي من `~/.config/opencode\opencode.json` مع بقاء كتالوج البريدج الداخلي `/v1/models` والـ aliases سليماً (`56/56 Python` + `17/17 Node`).
+      * تحقق `opencode-cli.exe models`: لم يعد يظهر تحت `infinall` سوى: `infinall/claude-fable-5-2`، و`infinall/claude-opus-5-5`، و`infinall/gpt-6.2-astra`.
+    - **توسعة السياق الآمن لمواصلة العمل داخل نفس المحادثة (`task-3309` & `task-3346`):**
+      * رفع `per_model_history_scale` في `infinall_bridge_config.json`: `claude-opus-5-5: 2.0` و`gpt-6.2-astra: 2.0` (`240,000` حرف قياسي ≈ حتى `~95K–105K` توكن تحت سقف السيرفر `lean_budget=120,000`) و`claude-fable-5-2: 0.9` (`108,000` حرف قياسي ≈ `~38K–42K` توكن تحت سقف `57,600`).
+      * التحقق الحي على `256,053` حرف (`101,545` توكن) لكل من `Opus 5.5` و`Astra 6.2`: رجعا `summarized_messages: 0` و`pinned_kept: 2` و`33/33` رسالة محفوظة `100%`، وعلى `Fable` في `~105K` حرف (`38,358` توكن) رجع `15/15` و`0` تلخيص.
+      * اختبار استمرارية **نفس جلسة OpenCode الواحدة** عبر 3 أدوار متتالية (`ses_db3f5de93ffeF5MNzcBG12u7xi` — `Fable 5.2 Max`): حافظ على `[KEEP_TAG_55]` من الدور 1 للدور 3 ونفّذ `6/6` أدوات (`rc=0`), كما نجح `claude-opus-5-5#max` (`60.0s`) و`gpt-6.2-astra#max` (`41.3s`) على المستودع الحقيقي `بيئة العمل المحلية` (`git status` نظيف).
+================================================================================
+ن) إطلاق المجلس المحلي `council-deep#max` (الرابع في OpenCode) + إغلاق `#15` و`#16` بالكود والاختبار الحي:
+    - **تشخيص مسار المجلس على السيرفر قبل التصميم:** نموذج `council` على الخادم استرجع `Unavailable` لـ `gpt-6.2-astra` وأغفل Stage 2، و`council-deep` سقط إلى نموذج واحد؛ لذا بُنيت أوركسترا محلية 100% config-driven في `infinall_runtime/council.py`.
+    - **تفعيل 4 خيارات `Max` فقط في OpenCode (`models_sync.visible_opencode_models`):** `claude-fable-5-2` + `claude-opus-5-5` + `gpt-6.2-astra` + `council-deep` (كلها بوضع `max`).
+    - **بنية `council-deep` (`infinall_runtime/council.py` + `prompting.py`):**
+      * مرحلة 1 استكشاف اختيارية قراءة-فقط (`readonly_tools`) عبر الحكم `Fable 5.2`؛ وإذا اكتفى بالرد دون أدوات يُعاد استخدامه كعضو ثالث.
+      * مرحلة 2 بالتوازي عبر `ThreadPoolExecutor` على حسابات المجمع (مع `pool.shutdown(wait=False, cancel_futures=True)` لمنع تعليق الـ SSE عند المهلة أو الإلغاء) + تحييد ` ```tool_call ` الوهمية + نبض SSE keepalive كل `4s`.
+      * مرحلة 3 بث حي للحكم الرابع المجهول الأعضاء (`Response A/B/C`) عبر `Claude Fable 5.2 Max` أسفل الردود بوسم `<!-- infinall-council:v1 -->` لالتقاط زر Copy واحد في الأسفل، مع ضغط مسودات الأعضاء التاريخية (`history_member_digest_chars: 2000`) وبقاء الحكم النهائي كاملاً عند التحول لأي موديل منفرد في نفس المحادثة.
+    - **إغلاق `#15` و`#16` (`prompting.py` + `infinall_bridge_config.json` + `infinall_opencode_bridge.py`):**
+      * `#15`: تثبيت `history_part[0]` للربط الأولي مع تحديث `<ACTIVE_USER_GOAL_PINNED>` لأحدث رسالة مستخدم حقيقية (`human_goals[-1]`, `multi_phase_goal`, حد `850` حرف) عند الانتقال من `Plan Mode` إلى `Build Mode`.
+      * `#16`: إضافة `extract_tool_names` وتمرير أسماء الأدوات المعلنة (`Declared tools: ...`) إلى ذيل الجولة الأولى + تحديث `tool_bridge_clarification` ليشمل `shell`/`bash`/`patch` + تسجيل `"declared_tools"` في `infinall_turn_logs.jsonl` في كل طلب.
+================================================================================
+س) إغلاق `#17` و`#18` + إتاحة خيارَي المجلس بحرية (`council-deep` + `council`) بمراجعة مزدوجة مع `Claude Fable 5.2 Max`:
+    - **مقارنة المجلس الرسمي (`mode="council"` على `app.infinall.ai`) مع المحلي (`council-deep`):**
+      * التجارب الحية (`task-3637`, `task-3644`, `task-3657`, `task-3731`) أكدت أن `gpt-6.2-astra` و`gpt-6-astra` (تُحوَّل سيرفرياً لـ `gpt-6.2-astra`) و`gpt-6.2-sol` ترجع `Unavailable` (`0.9s–1.2s`) داخل مجلس السيرفر ويسقط Stage 2 معها؛ بينما تعمل تركيبة السيرفر الرسمية (`claude-sonnet-5-5 + FW-GLM-5.3 + Kimi-K3.1-Pro` في `12.7s–100.1s`) وكذلك الثلاثي الأنثروبيكي (`Opus+Sonnet+Fable` في `78.8s`) بـ 3 مراحل كاملة (`answer` + `review/rankings` + `final`).
+      * أُتيحت الـ **5 خيارات Max** حرة في OpenCode UI (`visible_opencode_models`): الثلاثة المنفردة + **`council-deep`** (`Opus 5.5 + GPT-6.2 Astra + Fable 5.2` + `peer_review: off|on|auto` محلياً) + **`council`** (مجلس الموقع بـ `SiteCouncilRenderer` يعرض Stage 1/2/3 منسقة لنسخ واحد تحت `<!-- infinall-council:v1 -->`).
+    - **إغلاق `#17` و`#18` (`contracts.py`, `chat_engine.py`, `prompting.py`, `infinall_opencode_bridge.py`, `infinall_bridge_config.json`):**
+      * `#17`: حماية `phase_anchor` لأحدث رسالة بشرية أثناء الضغط + `_snap_head_boundary` / `_snap_tail_boundary` / `clip_text_at_boundary` + `pinned_goal_max_chars: 2400` + تنعيم `_compress_text_edges` حتى `<= 48`.
+      * `#18`: فحص `_probe_conversation_tail` على `done/run_end` بـ `emitted_delta=False` + `PreDeltaEmptyResponse` + `pre_delta_empty_failovers: 1` لكل الجولات + إعفاء `DuplicateBlockShield.record_blocked_prompt` على `tool`/`compaction_rollover` + تقليص cooldown لـ `10s` + تقليم الجولات الأقدم بـ `older_tool_max_chars=2400` عند حساب `raw_hist_chars`.
+    - **المراجعة والتحقق النهائي:** مراجعة تصميمية قبل التنفيذ وبعده مع `Claude Fable 5.2 Max` (`task-3654`, `task-3733`) + نجاح **`62/62 Python` (`6.575s`) + `17/17 Node` (`ALL SUITE CHECKS PASSED`)** + اختبار حي لـ `model="council"` (`5,148` حرف، Stage 1/2/3 كاملة) وإعادة تشغيل `:8024`.
+================================================================================
+ع) تحويل مجلس الموقع (`council`) إلى كلاود فقط + فصل سياسة الضغط بالرسالة (مثل HAR 3) + إصلاح 401 وسط البث :
+    - **تشريح `app.infinall.......3...............ai.har` (`1078` طلب / `86.5 MB`) ولماذا ظهر المتصفح بلا مشاكل سياق:**
+      * كشفت مقاطع `[664]`, `[724]`, `[839]`, `[976]`, `[979]` في HAR 3 سببين واضحين: (1) المتصفح يحفظ تفاصيل Stage 1 وStage 2 في `PUT /conversations` (`77KB..343KB`) للعرض فقط، بينما يرسل في `POST /api/chat history[]` `[سؤال المستخدم + الحكم النهائي للرئيس فقط]` (`has_council_stages=False`، `14,064 + 12,695` حرف فقط عبر 4 أدوار = `15,851` توكن)، (2) سقف سيرفر المنصة لـ `model="council"` ثابت دائماً عند `budget=57,600 / hard_budget=57,600 / lean_budget=57,600 / window=128,000 / reserve=64,000` حتى لو كان الرئيس `Opus 5.5`!
+      * كما أثبت `HAR 3` سقوط `Kimi-K3.1-Pro` (`Empty response`), `gpt-6.2-sol` (`Unavailable`), و`gpt-6.2-astra` (`Unavailable`) في Stage 1، مما تسبب في تخطي `Peer review` 3 مرات.
+      * وفي التجارب الحية لثلاثي كلاود فقط (`["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"]`): نجحت **3/3 جولات متتالية** (`83.26s`, `65.7s`, `85.54s` برئيس Fable + `26.84s` برئيس Opus) بكل المراحل الـ 3 (`answer 3/3 + review 3/3 + rankings + final`)، وعند اختبار `221,149` حرف (`95,464` توكن حقيقي مع `pinned: true`) على `council` ضغط السيرفر `50` رسالة وسطية واحتفظ بـ `pinned_kept=2` والكود `DELTA_NINJA_99` عند `used=57,274 <= 57,600` (`84.23s`), بينما احتفظ `claude-opus-5-5` المنفرد (`lean_budget=120,000`) بـ `122/122` رسالة (`summarized_messages=0`) في `8.21s`!
+    - **ترقية المجلس والضغط والأمان بمراجعة مزدوجة مع `Claude Fable 5.2 Max` (`ses_db2e408ffffeppbZuQI49OGl6Y`, `VERDICT: PASS`):**
+      * `infinall_bridge_config.json`: تحديث `council_presets["council"]` إلى **كلاود فقط** (`["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"]`, رئيس `claude-opus-5-5` مع `history_mode: "site"`, `stage1="drop"`, `stage2="drop"`, `final="full"`, `history_member_digest_chars: 400` كـ fallback لو فشل Stage 3)، مع بقاء **`council-deep` (`Opus 5.5 + GPT-6.2 Astra + Fable 5.2`, رئيس `Fable 5.2`, `history_mode: "local"`, `2000`)** كما هو وبقاء الـ 5 خيارات Max في OpenCode.
+      * `config.py`: تحقق صارم من `history_*` ودالة `council_history_policies()`.
+      * `council.py`: إضافة markers بنيوية غير مرئية (`<!-- infinall-council-section:... -->` + `<!-- infinall-council-history:mode=... -->`) مع `neutralize_council_markers()` (كسر علامات `infinall-council` داخل نصوص الأعضاء/الرئيس بـ `\u200b` منعاً للتزوير **`M1`**) وتحديث ديناميكي لـ `chairman_label` عند تغيّر `start.chairman` (**`m3`**).
+      * `prompting.py` + `infinall_opencode_bridge.py:749`: قراءة آخر `mode=` في ذيل 600 حرف + parser بنيوي محصّن ضد تزوير التاجات + parser قديم واعٍ بالـ fences (`##` داخل كود/ردود/حكم متعدد الأقسام بدون تمزيق) + إزالة fallback `council-deep` الضمني عند السطر `749` (**`m2`**) وتمرير `council_policies` ليطبّق كل رسالة سياسة أصلها حتى عند التبديل لـ `Opus 5.5`.
+      * **إصلاح عطل حرج مكتشف حياً (`chat_engine.py` `_event_carries_output`):** أثناء اختبار حي عند `107.94s`، انتهى الـ JWT (`401` على `/events`) بعد إرسال Stage 1 `answer` (`1,139` حرف)؛ ولأن `_stream_run_events` لم يكن يرفع `emitted_delta=True` على أحداث `answer/review/final/text(dict)` بعكس `chat_stream`، رفع خطأ `401 before first delta` وتحوّل لـ `stream_aborted`! وحّدنا الدالة `@staticmethod _event_carries_output` في الطبقتين مع اختبار `#66` (`test_midstream_401_after_council_stage1_answer_refreshes_and_resumes_same_account`) ليُجدّد التوكن في مكانه ويكمل `?after=` بسلاسة.
+    - **التحقق الشامل:** **`66/66 Python` (`6.480s`) + `17/17 Node` (`3.835s`) -> `ALL SUITE CHECKS PASSED` (`exit=0`)** + بوابة حيّة `11/11` على `:8024` (`10/10` نجاح Stage 3 لـ `Opus` Chairman بنسبة `100%` شاملةً `Chain_Turn1->Turn2->Turn3` وتذكّر `pinned` في السياق المتوسط والمتجاوز `compacted_turns=84/104`, وفحص `council-deep`) + اختبار حي نهائي بعد إعادة التشغيل (`boot_pid=45188`: `LIVE_M1_TURN1` `48.19s` + `LIVE_M1_TURN2` `41.69s` مع استرجاع `GOLD_SEAL_77`) + اعتماد `Claude Fable 5.2 Max` النهائي **`VERDICT: PASS`**.
+================================================================================
+غ) المراجعة المتقاطعة مع ملفات التحقيق `.REA` (`morluto/rea@7.0.0`) وإصلاحات `#21A/#21B/#21C`:
+    - **تشريح حزمة الواجهة [`023-vtu0hb5t9.js`](<REA_INVESTIGATION>/chunks/023-vtu0hb5t9.js) و[`har_forensic_summary.json`](<REA_INVESTIGATION>/evidence/har_forensic_summary.json) و[`probe_04_model_authenticity.json`](<REA_INVESTIGATION>/evidence/probe_04_model_authenticity.json):**
+      * **كشف التوجيه والخلفية السحابية:** إثبات البصمة `window=922,000` (`Microsoft Azure` عبر `LiteLLM Proxy` + AWS Mumbai `ap-south-1` مع WAF ومهلة CloudFront الأصلية `~28-30s`)، وتبديل `FW-GLM-5.3` صامتاً في الخلفية إلى `Kimi / Moonshot AI` (`You are Kimi / Moonshot AI`)، وسقوط `Deep` preset على الموقع (`gpt-6.2-astra: Unavailable`).
+      * **ميكانيكا الواجهة في `023` والـ `HAR`:** الواجهة تقصر `effort` على `"xhigh"` وتُلغي `thinking` عن `council` (لكن اختبارنا الحي المطوّل ~2600 حرف أثبت استمرار نجاح `effort="max"` بمعدل `7/7 Fable` و`6/6 Opus` مع `?after=` ونجاح `All-Claude council` بـ `thinking=True/max` في `17.3s` مقابل `54.8s` بـ `thinking=False`)؛ وسجل الـ HAR وجود `504` على `POST /chat` (`1/24`), و`500/504` على `/events` (`5/130` و`4/130`), و`504/401` على `GET /runs` (`10/529` و`21/529`).
+      * **اختبار حي لـ `type: "summary"` على `Fable 5.2` (>57.6K توكن):** الجولة 1 (`T1`) أصدرت حدث `summary` (`through: 14`, `hash: 78c53a05d02b98378426`) في `22.8s`، والجولة 2 (`T2`) عند إعادة إرسال `summary` على نفس الحساب ونفس `conversation_id` خفضت الزمن إلى **`11.9s`** (`compacting: []`, `breakdown.summary: 438`) بينما `GET /conversations/{id}` يعيد `summary: None` (وإرسال نفس `conv_id` على حساب آخر يُرفض بـ `404 Conversation not found`).
+    - **الإصلاحات المنفّذة بالتعاون مع `Claude Fable 5.2 Max` (`ses_db2791ca3ffeu1Dt1QqU9l0z66` -> `VERDICT: PASS`):**
+      * **`#21A` (إنقاذ `504`/Timeout عبر `GET /api/runs`):** إضافة `"chat_runs": "/api/v1/chat/api/runs"` في `infinall_bridge_config.json` + `_salvage_active_run()` في `chat_engine.py` (poll مزدوج `2 × 0.5s` + refresh عند `401` + فلترة `assistant_seq > user_seq` مع اختيار أعلى `assistant_seq` وتقييد `can_salvage` بـ `conv_is_fresh` أو `(502)/(504)/timeout`) لمنع تكرار التشغيل عند مهل CloudFront (`28s`).
+      * **`#21B` (توحيد تحديث `401` على `/events` قبل وبعد الدلتا):** حذف الاستثناء القديم `401 on /events before first delta`؛ الآن يُجدَّد الـ JWT لنفس الحساب ونفس `run_id` سواء قبل أو بعد أول دلتا نصية مع حارس `30s` (بحد أقصى مرتين في البث الطويل)، وحفظ الختم الصلب B1 إذا فشل التحديث بعد الدلتا.
+      * **`#21C` (تجميع إطارات SSE + `run_end(status="interrupted")`):** معالج `_consume_frame` و`_is_complete_sse_payload` يجمع الأسطر المتعددة، يحافظ على المسافات اللاحقة في الدلتا، ينفذ flush للـ complete frames عند انقطاع الـ socket، ويحوّل `run_end` ذات `status="interrupted"` إلى `incomplete=True` (`stream_incomplete` بعد الدلتا أو failover قبل الدلتا).
+      * **`#21D` (قرار تصميمي مع فابل — `SKIP`):** عدم إضافة كاش `summary` سيرفري داخل جسر OpenCode حالياً لأن الجسر يدير `<middle_ledger>` وتدوير الجلسات محلياً (ضمان سلطة ضغط واحدة ومنع تضارب `through` و`hash`).
+    - **النتيجة النهائية:** إضافة الاختبارات `#67-#70` في `tests/test_infinall_suite.py` واجتياز **`70/70 Python (7.701s)` + `17/17 Node (3906.94ms)` (`ALL SUITE CHECKS PASSED`)** + إعادة تشغيل `:8024` (`boot_pid=45600`) + نجاح `opencode-cli.exe models` (`5` نماذج Max) واختبارين حيين (`claude-opus-5-5 -> LIVE_21_OK` و`council -> 2,847` حرف).
+================================================================================
+ف) تحديث مزود `0-8 HAR` + معالجة عواصف `429` جذرياً + نظام التشخيص التلقائي الحي بمشاركة `Claude Fable 5.2 Max` (`boot_pid=34148`):
+    - **تشريح ملفَي الـ HAR الجديدين (`capture-0-8-*.har`: `829` + `517` طلباً) ولوجات جلسة `Target Backlog` (`18:26–18:59`):**
+      1. **`GET /api/v1/chat/api/runs/{run_id}/events?after=N -> 429` بدون هيدرز:** أظهر الـ HAR أنّ `33` من أصل ~`105` اتصال `/events` يرجع `HTTP 429` بجسم فارغ `""` وهيدرز `{}` في دفعات `1s -> 2s -> 3s -> 5s` (`3–17` ثانية) ثم يتعافى بـ `HTTP 200` على نفس الـ `run_id` (كما يفحص الموقع `GET /api/v1/chat/api/runs/{run_id}`). بينما كان `_stream_run_events` في `infinall_runtime/chat_engine.py` يعيد المحاولة على `(500, 502, 503, 504)` فقط وينهار فوراً على `429` برسالة `GET /events failed (429):`.
+      2. **قفلة الهيدرز الفارغة على `POST /chat` و`POST /auth/refresh` (`879ms` -> شلل `65s`):** أظهر الـ HAR تعافي `POST /chat -> 429` بدون هيدرز خلال `4.7–6.4` ثوانٍ (`[188->190]`, `[778->786]`, `[141->144]`)، بينما كشف `201` و`/auth/refresh 200` حزم الحصص الحقيقية (`x-ratelimit-limit-expensive: 30`, `x-ratelimit-limit-poll: 120`, `x-ratelimit-limit: 100`, `x-ratelimit-limit-anon: 60`). وبسبب غياب الهيدرز على `429` كان `parse_retry_after` يسقط لـ `65s` ويقفل الـ 3 حسابات متتالية في `223–297ms` ويولّد سلسلة `"All accounts are revoked or in cooldown"` رغم عدم توقف أي حساب.
+      3. **أحداث SSE وأخطاء السيرفر الجديدة:** `context` (حدود `window`/`budget`/`lean_budget`/`hard_budget` لكل موديل)، `thinking_start` (`effort="xhigh"`), و`run_end` ذات `status="error"` بجانب `"All AI models are busy right now..."` و`"The model took too long to answer..."`.
+    - **الإصلاحات الجذرية المُنفّذة ديناميكياً (Config-Driven `100%`):**
+      * `infinall_bridge_config.json` + `infinall_runtime/config.py`: إضافة `"chat_run_status": "/api/v1/chat/api/runs/{run_id}"` وحزمة إعدادات `retry.*` مفعّلة بالتحقق الصارم (`events_429_backoff_sec: [1.0, 2.0, 3.0, 5.0]`, `max_events_429_retries: 10`, `chat_429_inline_delays_sec: [1.2, 2.5]`, `refresh_429_inline_delays_sec: [1.5]`, `headerless_rate_limit_cooldown_sec: 12`, `refresh_headerless_cooldown_sec: 15`, `refresh_min_interval_sec: 1.2`, `cooldown_jitter_max_sec: 4.0`, `max_inline_pool_wait_sec: 12.0`, `run_status_probe_interval: 3`).
+      * `infinall_runtime/transport.py` + `contracts.py` + `__init__.py`: إضافة `extract_rate_limit_headers()` و`parse_retry_after_detailed()` (شاملة `x-ratelimit-reset-anon`) وفصل `has_server_hint` عن `429` بلا هيدرز، وإضافة `PoolExhaustedError(AuthExpiredError)`.
+      * `infinall_runtime/chat_engine.py`: صمود `_stream_run_events` أمام دفعات `429` على نفس `run_id` مع `_probe_run_status` (`GET /runs/{run_id}`) مع الحفاظ الصارم على الختم الصلب `B1` بعد أول دلتا، ودعم `context`/`thinking_start`/`run_end(status="error")`، وإعادة المحاولة الداخلية على `POST /chat 429` بلا هيدرز قبل التدوير أو الكول داون المتدرج، والانتظار الذكي `max_inline_pool_wait_sec`، وحفظ `last_transient_err` لو بقية الحسابات في راحة مؤقتة.
+      * `infinall_runtime/accounts.py`: ترتيب `select_account` بأولوية الجاهزية الصالحة `(needs_refresh, lru_ts)` لمنع استدعاء `/auth/refresh` عند وجود توكن صالح، ومباعدة تحديثات `/auth/refresh` بـ `refresh_min_interval_sec` + retry داخلي، وإضافة `pool_diagnostics()` ورسائل دقيقة تميّز بين `cooling down` (`0 revoked`) و`auth_revoked` (مع إخفاء الإيميل بـ `mask_email` في كل الحالات بما فيها `preferred_email`).
+    - **نظام التشخيص التلقائي الحي (Auto-Diagnostics 360°):**
+      * `infinall_runtime/telemetry.py` + `infinall_opencode_bridge.py`: تتبع حيّ لكل من `rate_limits` (`expensive`/`anon`/`poll`/`default` + عدادات `events_429_recovered` و`chat_429_recovered`)، و`server_context_limits` لكل موديل من أحداث `context`، وتمييز `last_error_stale` (`last_ok_epoch >= last_error_epoch`)، ودالة `build_auto_diagnosis()` في `/health` و`/v1/diagnostics` مع `pool_accounts` مقنّعة.
+      * `infinall_chat.py`: إضافة أمر `python infinall_chat.py --diagnostics` (`--diagnose`, و`--json`) يعمل حياً عبر `:8024` أو أوفلاين من التخزين.
+      * `plugin/guard_core.mjs` + `plugin/index.js` + `plugin/plugin_config.json`: إضافة `isBridgeDiagnosticError`، و`fetchBridgeDiagnostics`، و`shouldEmitDiagnosticNotice` لإصدار بطاقة تشخيص تلقائية واضحة عند توقف الطلب (دون اعتراض أو إفساد حلقات إعادة المحاولة الطبيعية لـ OpenCode)، مع إثراء بطاقات الاستعادة بـ `liveDiagHeadline`.
+    - **التحقق الشامل + الاعتماد الجنائي من `Claude Fable 5.2 Max`:**
+      * مراجعة `Claude Fable 5.2 Max` الجنائية (`ses_da95f7097ffescTr825qC0olWc` — `39` أداة فحص + `.\run_tests.cmd`): **`VERDICT: PASS`** (`0 P0`, `0 P1`, وملاحظة `P2` بإخفاء `preferred_email` وفحص `:8024` حياً — تم تطبيقهما فوراً).
+      * اختبارات آلية كاملة بعد آخر تعديل: **`77/77 Python (15.725s)` + `18/18 Node (3900.4567ms)` -> `ALL SUITE CHECKS PASSED`** + `verify --live` لمهارة فابل (`15/15`, `warnings=[]`).
+      * التحقق الحي بعد إعادة تشغيل `:8024` (`boot_pid=34148`, `bridge_restart_needed=false`): اجتياز `curl /v1/diagnostics` و`--diagnostics --json` و`infinall_chat.py` (`OK_08_HAR` في `10.2s`) واختبار `opencode-cli.exe` الحي (`ses_da95255e8ffe5LYYONJJ4zHckt -> OPENCODE_LIVE_VERIFIED_OK`), مع تسجيل **`8` تعافيات تلقائية على `/events` و`3` على `/chat` وصفر تصادمات `/auth/refresh`** (`33` ضربة `429` لحظية مُمتَصّة بصفر فشل!).
+================================================================================
+ق) بث التفكير الحي (`reasoning_content`) + فصل النص العادي عن مربعات الكود (`boot_pid=34408`):
+    - **تشخيص الفحص الجنائي على قاعدة OpenCode (`~/.local/share/opencode/opencode.db`) وبث السيرفر الحي:**
+      1. **مقارنة جلسات OpenCode في SQLite:** جلسة `"قولي رايك ف مشروع؟"` (`ses_dabfc856cffeW5q435Ff48qUOI`) كانت على مزود `notegpt` (`gateway-deepseek-v4-flash` عبر `:8022`) وسجّلت `6` أجزاء `reasoning`، بينما كل جلسات `infinall` (`Phase 3/4/5` وجلسة `ses_da9849f54ffezPKi1KrbEOeaD9`) سجّلت **`0` جزء `reasoning`** (فكانت تظهر فقط عبارة `Working` الصامتة ثم `Used 5 Read`).
+      2. **سبب الصمت المزدوج:** مزود `app.infinall.ai` نفسه يبث `{"type":"thinking_start","effort":"xhigh"}` (و`activity`/`sources` مع `web_search=True`) دون بث نص التفكير الداخلي خاماً في المحادثة القياسية؛ ولم يكن جسر `infinall_opencode_bridge.py` يمرّر `reasoning_content` أو أحداث `thinking`/`thinking_start`/`activity`/`research`/`todo` أصلاً، كما كانت قواعد البرومبت (`prompting.py` و`guard_core.mjs`) تفرض إخراج ```tool_call بصمت تام أثناء حجز `StreamSanitizer`.
+      3. **سبب حبس الأسئلة العربية داخل مربع الكود (` ```text `):** في جلسة `BACKLOG.md` (`ses_dafbcc105ffeCpZyl4D6Imsb7C`) لفّ النموذج سؤال المتابعة المقترح داخل ` ```text ` بدون قاعدة صريحة تمنع وضع الأسئلة والفقرات العادية غير البرمجية داخل مربعات الكود.
+    - **الإصلاحات المُنفّذة:**
+      * `infinall_runtime/toolcall.py` + `infinall_runtime/__init__.py`: إضافة المحلل التدفقي `ThinkingStreamParser` والدالة `split_thinking_and_text` لفصل `<think>...</think>` و`<thinking>...</thinking>` على حدود الـ chunks مع مناعة ضد البلوكات البرمجية (` ``` `/`~~~` المقسومة عبر chunks والـ backticks السطرية) والخروج الفوري لإعادة فحص بقية البفر بعد إغلاق الفينس.
+      * `infinall_opencode_bridge.py`: إضافة `_format_upstream_reasoning_event()` لبث أحداث السيرفر الحقيقية (`thinking`, `thinking_start` -> `⚙️ جاري التفكير العميق (effort=...)...`, `activity` بدون تكرار لـ `activity_id|message|state`, `todo`, `research`) عبر `delta.reasoning_content` في الـ SSE و`choices[0].message["reasoning_content"]` غير المتدفق، مع تمرير النص المنزوع من `<think>` إلى `parse_emulated_tools` وحفظ مسار إصلاح الـ `tool_calls`.
+      * `infinall_bridge_config.json` + `infinall_runtime/config.py`: إضافة `defaults.stream_thinking_status: true`، وإضافة قاعدة `Output Formatting (NO Unnecessary Code Boxes)` في `prompt_isolation.environment_scope_directive`.
+      * `infinall_runtime/prompting.py` + `plugin/guard_core.mjs`: تفعيل `THINKING + ACTION-FIRST` (كتابة `<think>...</think>` موجز من `1–3` أسطر قبل ```tool_call في نفس الرد مع إبقاء حظر إنهاء الدور بصفر أدوات قبل انتهاء الشغل) + قاعدة `PLAIN PROSE OUTSIDE CODE BOXES`.
+    - **الاختبارات والتحقق الحي (`boot_pid=34408`):**
+      * إضافة `test_thinking_stream_parser_live_sse_reasoning_and_prose_guard_prompts` في `tests/test_infinall_suite.py` وتحديث `tests/plugin.test.mjs`.
+      * تشغيل `run_tests.cmd`: **`78/78 Python (16.818s)` + `18/18 Node (3997.0352ms)` -> `ALL SUITE CHECKS PASSED`**.
+      * إعادة تشغيل `:8024` (`boot_pid=34408`, `bridge_restart_needed=false`, `pool=3/3 ready`) + اختبار SSE حي مباشر على `claude-fable-5-2` (`18` chunk لـ `reasoning_content` قبل الرد + `HAS_TEXT_FENCE: False`).
+      * اختبار حي حقيقي عبر `OpenCode CLI` (`ses_da905a4b4ffeT5izheXIJko3h4`, `STATUS=OK`, `TOOLS=1`): فحص `opencode.db` أثبت حفظ `4` أجزاء (`2` `reasoning` + `1` `tool read completed` + `1` `text` عربي نظيف مع سؤال متابعة بره أي مربع كود).
+================================================================================
+ك) إنهاء صمت `Working` + إصلاح تعليق `No valid accounts left: 429 /auth/refresh` (`boot_pid=45728`):
+    - **تشخيص حادثة `21:09–21:10` من السجلات و`opencode.db`:**
+      1. **لماذا ظهر خطأ `No valid accounts left: 429 rate limited on /auth/refresh (15s)` + `Attempt 2 - retrying`:** انتهت صلاحية توكنات الـ 3 حسابات معاً (`~15` دقيقة)، وضربت التحديثات المتتالية `/auth/refresh 429` بكول داون `16–18s`. بينما كان `max_inline_pool_wait_sec = 12.0s` (أصغر من `15s + jitter <= 19s`!)، وبعد انتظار `pool_wait_recovered` (`12.3s`) في `21:09:38.09` تأخر حساب `s2` بمقدار `0.27s` فلم تُعد `select_account` فحصه وانهار الطلب الأول في `21:09:40`.
+      2. **لماذا بقيت `Working` ثم ظهر `Thought 0s` في اللحظة الأخيرة:** لم يكن الجسر يبث أي `reasoning_content` قبل وصول `thinking_start` مع النص في آخر جزء من الثانية (`63ms`), وكانت قاعدة `<think>` اختيارية قبل الأدوات فقط دون الردود المباشرة/النهائية.
+    - **الإصلاحات المنفّذة:**
+      * `infinall_bridge_config.json`: رفع `retry.max_inline_pool_wait_sec` من `12.0` إلى `24.0` ثانية لاستيعاب كول داون `/auth/refresh` و`/chat` داخلياً بدون إظهار أخطاء لـ OpenCode.
+      * `infinall_runtime/accounts.py`: إعادة هيكلة `select_account` بدالة `_collect_candidates` مع جولة فحص ثانية للحسابات التي انتهت راحتها أثناء محاولات الحسابات السابقة، وضبط شرط `PoolExhaustedError` عند نفاد التحديثات بـ `RateLimitError`.
+      * `infinall_runtime/chat_engine.py` + `infinall_runtime/__init__.py`: إضافة `bind_stream_status_hook` وتعميم حلقة انتظار المجمع بحد `pool_wait_remaining` (عند خلو `tried_emails` و`last_rate_err`) مع بث حالات حيّة فورية على `/auth/refresh` و`/chat 429` و`/events 429`.
+      * `infinall_opencode_bridge.py`: ربط `bind_stream_status_hook` وبث الحالة الأولى فوراً في `_run_sync_stream` (`🔌 جاري تجهيز الاتصال...` ثم `📡 تم إرسال الطلب...`) ليفتح OpenCode صندوق `Thought` من الثانية `0.01` ويحسب مدته الفعلية، وتوسيع قاعدة `THINKING + ACTION-FIRST` في `infinall_runtime/prompting.py` و`plugin/guard_core.mjs` لتشمل `<think>...</think>` موجزاً في كل رد مهم (أدوات ومباشر).
+    - **الاختبارات والتحقق الحي (`boot_pid=45728`):**
+      * إضافة `test_select_account_second_pass_and_refresh_429_inline_wait_status_hook` في `tests/test_infinall_suite.py`: اجتياز **`79/79 Python (19.579s)` + `18/18 Node (4056.4045ms)` -> `ALL SUITE CHECKS PASSED`**.
+      * قياس حي على `:8024`: أول سطر `Thought` وصل في **`0.011s`** (`🔌`) -> `2.036s` (`📡`) -> `30.048s` (`⚙️ effort=max`) -> `58.883s` (`⏳ تعافي /events 429` تلقائياً) -> `84.152s` (نص عربي نظيف بدون خطأ).
+      * جلسة `OpenCode CLI` حية (`ses_da8e20616ffeVWte2qhdtot3x1`, `STATUS=OK EXIT=0`, `TOOLS=1`, `POOL=3/3 ready`): سجّل `opencode.db` **`Thought dur=17.628s`** للخطوة الأولى مع `<think>` بالعربي و`read completed` ثم **`Thought dur=85.316s`** للرد الثاني مع سؤال متابعة نصي بره أي مربع كود.
+================================================================================

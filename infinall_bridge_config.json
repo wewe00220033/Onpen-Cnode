@@ -1,0 +1,357 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8024,
+    "api_key": "infinall-local-pool"
+  },
+  "endpoints": {
+    "app_base": "https://app.infinall.ai",
+    "api_base": "https://api.infinall.ai",
+    "impersonate": "chrome",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+    "auth_methods": "/api/v1/auth/methods",
+    "auth_identify": "/api/v1/auth/identify",
+    "auth_verify": "/api/v1/auth/verify",
+    "auth_refresh": "/api/v1/auth/refresh",
+    "chat_run": "/api/v1/chat/api/chat",
+    "chat_runs": "/api/v1/chat/api/runs",
+    "chat_run_status": "/api/v1/chat/api/runs/{run_id}",
+    "chat_events": "/api/v1/chat/api/runs/{run_id}/events?after={after_id}",
+    "chat_models": "/api/v1/chat/api/models",
+    "create_models": "/api/v1/chat/api/create/models",
+    "memory": "/api/v1/chat/api/memory",
+    "chat_settings": "/api/v1/chat/api/settings",
+    "user_me": "/api/v1/users/me",
+    "credits_balance": "/api/v1/credits/balance",
+    "referral": "/api/v1/referral",
+    "timezone": "/api/v1/users/me/timezone"
+  },
+  "paths": {
+    "accounts_file": "accounts_infinall.json",
+    "cooldowns_file": "cooldowns_infinall.json",
+    "models_cache_file": "models_cache_infinall.json",
+    "chat_history_file": "chat_history.json",
+    "shared_markers_file": "shared/terminal_markers.json",
+    "bridge_log_file": "infinall_bridge.log",
+    "turn_logs_file": "infinall_turn_logs.jsonl",
+    "incidents_file": "infinall_incidents.jsonl",
+    "telemetry_totals_file": "infinall_telemetry_totals.json",
+    "sessions_file": "infinall_sessions.json",
+    "pid_file": ".bridge.pid",
+    "tempmail_dir": "./tempmail",
+    "tempmail_providers": [
+      "tempmailclub",
+      "inboxes",
+      "vmail",
+      "sunls",
+      "do22",
+      "nullmail",
+      "mailtm"
+    ]
+  },
+  "defaults": {
+    "model": "claude-sonnet-5-5",
+    "thinking": true,
+    "stream_thinking_status": true,
+    "effort": "max",
+    "web_search": true,
+    "allow_research_mode": false,
+    "memory_enabled": false,
+    "auto_skills_enabled": false,
+    "autoreg_enabled": false,
+    "min_pool_size": 2,
+    "timezone": "Africa/Cairo",
+    "title": "Chat",
+    "strip_system_tags": [
+      "mcp_instructions",
+      "system-update"
+    ]
+  },
+  "retry": {
+    "max_account_attempts": 4,
+    "max_stream_reconnects": 12,
+    "default_rate_limit_cooldown_sec": 65,
+    "headerless_rate_limit_cooldown_sec": 12,
+    "refresh_headerless_cooldown_sec": 15,
+    "events_429_backoff_sec": [
+      1.0,
+      2.0,
+      3.0,
+      5.0
+    ],
+    "max_events_429_retries": 10,
+    "chat_429_inline_delays_sec": [
+      1.2,
+      2.5
+    ],
+    "refresh_429_inline_delays_sec": [
+      1.5
+    ],
+    "refresh_min_interval_sec": 1.2,
+    "cooldown_jitter_max_sec": 4.0,
+    "max_inline_pool_wait_sec": 24.0,
+    "run_status_probe_interval": 3,
+    "reconnect_backoff_sec": 1.5,
+    "otp_timeout_sec": 60,
+    "max_referrals_per_account": 20,
+    "batch_signup_delay_sec": 2.0,
+    "duplicate_block_cooldown_sec": 60,
+    "incomplete_retry_shield_sec": 12,
+    "max_blocked_roots": 500,
+    "max_blocked_hashes_per_root": 50,
+    "max_clean_sse_rotations": 60,
+    "min_cooldown_sec": 5,
+    "min_rate_limit_sec": 1,
+    "lru_persist_interval_sec": 30,
+    "pre_delta_rollover_failovers": 1,
+    "pre_delta_empty_failovers": 1,
+    "pre_delta_incomplete_failovers": 1
+  },
+  "timeouts": {
+    "default_sec": 90,
+    "stream_sec": 720,
+    "auth_sec": 25,
+    "meta_sec": 20,
+    "sse_keepalive_sec": 12.0,
+    "token_expiry_buffer_sec": 60,
+    "graceful_drain_sec": 180.0,
+    "http_keep_alive_sec": 300,
+    "graceful_shutdown_sec": 180,
+    "drain_buffer_sec": 25.0
+  },
+  "compaction": {
+    "keep_recent_turns": 6,
+    "max_history_chars_standard": 120000,
+    "max_history_chars_compact": 65000,
+    "max_history_chars_handoff": 78000,
+    "truncate_threshold_chars": 4000,
+    "truncate_head_chars": 1800,
+    "truncate_tail_chars": 900,
+    "older_tool_max_chars": 2400,
+    "keep_recent_full_tools": 6,
+    "preserve_recent_tool_chars": 32000,
+    "anchor_max_chars": 12000,
+    "pinned_goal_max_chars": 2400,
+    "middle_ledger_max_chars": 5200,
+    "rollover_step_ratio": 0.5,
+    "per_model_history_scale": {
+      "claude-opus-5-5": 2.0,
+      "claude-sonnet-5-5": 1.4,
+      "gpt-6.2-astra": 2.0,
+      "gpt-6.2-sol": 1.33,
+      "FW-GLM-5.3": 1.0,
+      "claude-fable-5-2": 0.9,
+      "Kimi-K3.1-Pro": 0.8,
+      "council": 0.7,
+      "council-deep": 0.9
+    },
+    "titling_max_tokens": [
+      16,
+      20,
+      32,
+      40,
+      50,
+      64,
+      80,
+      100
+    ]
+  },
+  "models": {
+    "claude-opus-5-5": {
+      "name": "Claude Opus 5.5",
+      "provider": "Anthropic",
+      "window": 1000000,
+      "aliases": [
+        "opus",
+        "opus-5.5",
+        "claude-opus"
+      ]
+    },
+    "claude-sonnet-5-5": {
+      "name": "Claude Sonnet 5.5",
+      "provider": "Anthropic",
+      "window": 1000000,
+      "aliases": [
+        "sonnet",
+        "sonnet-5.5",
+        "claude-sonnet"
+      ]
+    },
+    "claude-fable-5-2": {
+      "name": "Claude Fable 5.2",
+      "provider": "Anthropic",
+      "window": 128000,
+      "aliases": [
+        "fable",
+        "fable-5.2",
+        "claude-fable"
+      ]
+    },
+    "gpt-6.2-astra": {
+      "name": "GPT-6.2 Astra",
+      "provider": "OpenAI",
+      "window": 922000,
+      "aliases": [
+        "astra",
+        "gpt-astra",
+        "gpt6-astra",
+        "gpt-6-astra"
+      ]
+    },
+    "gpt-6.2-sol": {
+      "name": "GPT-6.2 Sol",
+      "provider": "OpenAI",
+      "window": 922000,
+      "aliases": [
+        "sol",
+        "gpt-sol",
+        "gpt6-sol"
+      ]
+    },
+    "FW-GLM-5.3": {
+      "name": "GLM 5.3",
+      "provider": "Zhipu",
+      "window": 400000,
+      "aliases": [
+        "glm",
+        "glm-5.3",
+        "fw-glm"
+      ]
+    },
+    "Kimi-K3.1-Pro": {
+      "name": "Kimi K3.1 Pro",
+      "provider": "Moonshot",
+      "window": 128000,
+      "aliases": [
+        "kimi",
+        "kimi-k3",
+        "kimi-pro",
+        "Kimi-K2.6"
+      ]
+    },
+    "council": {
+      "name": "🏛️ Site Model Council (Claude Trio · 3-Stage)",
+      "provider": "Infinall",
+      "window": 128000,
+      "aliases": [
+        "multi",
+        "site-council"
+      ]
+    },
+    "council-deep": {
+      "name": "💎 Local Deep Council (Opus 5.5 + GPT-6.2 Astra + Fable 5.2)",
+      "provider": "Infinall",
+      "window": 128000,
+      "aliases": [
+        "deep-council",
+        "council_deep"
+      ]
+    }
+  },
+  "image_models": [
+    "gpt-image-2",
+    "gpt-image-2.5-flare",
+    "gpt-image-2.5-sunburst",
+    "gpt-image-1.5",
+    "FLUX.2-pro"
+  ],
+  "council_presets": {
+    "council": {
+      "orchestration": "upstream",
+      "members": [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5-2"
+      ],
+      "chairman": "claude-opus-5-5",
+      "council_marker": "<!-- infinall-council:v1 -->",
+      "history_mode": "site",
+      "history_stage1_mode": "drop",
+      "history_stage2_mode": "drop",
+      "history_final_mode": "full",
+      "history_member_digest_chars": 400,
+      "model_labels": {
+        "claude-opus-5-5": "💎 Claude Opus 5.5",
+        "claude-sonnet-5-5": "🎭 Claude Sonnet 5.5",
+        "claude-fable-5-2": "🔥 Claude Fable 5.2"
+      },
+      "chairman_label": "👑 الحكم النهائي — Claude Opus 5.5 (رئيس المجلس على الموقع)"
+    },
+    "council-deep": {
+      "orchestration": "local",
+      "fallback_orchestration": "upstream",
+      "members": [
+        "claude-opus-5-5",
+        "gpt-6.2-astra",
+        "claude-fable-5-2"
+      ],
+      "chairman": "claude-fable-5-2",
+      "peer_review": "off",
+      "anonymize_for_chairman": true,
+      "tool_mode": "readonly_explore_then_council",
+      "readonly_tools": [
+        "read",
+        "glob",
+        "grep",
+        "webfetch",
+        "websearch",
+        "useai-compound_useai_read"
+      ],
+      "member_timeout_sec": 240.0,
+      "chairman_timeout_sec": 240.0,
+      "member_reply_max_chars_for_chairman": 15000,
+      "history_mode": "local",
+      "history_stage1_mode": "digest",
+      "history_stage2_mode": "full",
+      "history_final_mode": "full",
+      "history_member_digest_chars": 2000,
+      "quorum_min_members": 1,
+      "stream_keepalive_sec": 4.0,
+      "council_marker": "<!-- infinall-council:v1 -->",
+      "model_labels": {
+        "claude-opus-5-5": "💎 Claude Opus 5.5 (Max)",
+        "gpt-6.2-astra": "🧠 GPT-6.2 Astra (Max)",
+        "claude-fable-5-2": "🔥 Claude Fable 5.2 (Max)"
+      },
+      "chairman_label": "👑 الحكم النهائي — Claude Fable 5.2 (Max)"
+    }
+  },
+  "models_sync": {
+    "enabled": true,
+    "ttl_sec": 3600,
+    "opencode_config_path": "%USERPROFILE%\\.config\\opencode\\opencode.json",
+    "opencode_provider_id": "infinall",
+    "default_window": 128000,
+    "visible_opencode_models": [
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "gpt-6.2-astra",
+      "council-deep",
+      "council"
+    ]
+  },
+  "prompt_isolation": {
+    "enabled": true,
+    "sync_account_settings": true,
+    "wipe_server_memory": true,
+    "workspace_map_tag": "WORKSPACE_MAP",
+    "handoff_tag": "SESSION_CONTINUITY_HANDOFF",
+    "default_title": "Workspace Chat",
+    "disable_upstream_web_search_with_tools": true,
+    "environment_scope_directive": "[WORKSPACE SESSION CONTEXT]:\n- Client Runtime: This conversation originates from the user's local IDE / CLI workspace configured above.\n- Workspace Focus: Keep every response anchored strictly to the user's local project directory, active rules, inspected files, and observed local checks.\n- Scope Discipline: Stick strictly to the active coding/workspace domain and tools provided here without bringing up unrelated web marketing services or unrequested platform chatter.\n- Output Formatting (NO Unnecessary Code Boxes): NEVER wrap ordinary Arabic or English questions, suggested follow-ups, explanations, or prose checklists inside triple-backtick code blocks (``` or ```text). Write them directly as plain Markdown prose outside any fence. Reserve code blocks strictly for real source code, shell commands, JSON/config blocks, diffs, pipe tables, or ASCII diagrams.",
+    "tool_bridge_clarification": "- Live Host Execution: Markdown ` ```tool_call ` JSON fenced blocks are intercepted by the local IDE client, executed directly inside the user's Windows workspace directory, and returned verbatim inside `[Tool Output (...)]`. Emitting ` ```tool_call ` triggers real local tool runs (`read`, `glob`, `grep`, `shell`/`bash`, `write`, `edit`, `patch`).",
+    "assistant_ack_tools": "Understood. Ready to assist strictly within the user's active local workspace instructions using live ` ```tool_call ` host execution.",
+    "assistant_ack_chat": "Understood. Ready to assist strictly within the user's active project instructions and conversation context."
+  },
+  "telemetry": {
+    "max_file_bytes": 5242880,
+    "backup_count": 3,
+    "redact_keys": [
+      "access_token",
+      "refresh_token",
+      "authorization",
+      "cookie",
+      "set-cookie"
+    ]
+  }
+}

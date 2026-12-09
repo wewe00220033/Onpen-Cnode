@@ -1,0 +1,6 @@
+curl-cffi>=0.10.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+filelock>=3.13.0
+tzdata>=2024.1
+requests>=2.31.0

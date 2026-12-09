@@ -1,0 +1,12 @@
+[
+  {
+    "email": "user@example.com",
+    "device_id": "00000000-0000-4000-8000-000000000000",
+    "access_token": "REPLACE_WITH_JWT_ACCESS_TOKEN",
+    "refresh_token": "REPLACE_WITH_SINGLE_USE_REFRESH_TOKEN",
+    "expires_at": 0,
+    "active": true,
+    "credits": 1000,
+    "status": "ready"
+  }
+]
