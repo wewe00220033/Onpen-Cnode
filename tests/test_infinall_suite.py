@@ -800,7 +800,7 @@ class TestJsonlTelemetryRedactionAndRotation(unittest.TestCase):
 
 class TestCouncilAstra62AndMaxThinkingAcrossModels(unittest.TestCase):
     def test_gpt6_astra_alias_and_council_deep_normalize_to_astra_62(self) -> None:
-        cfg = ConfigManager(Path(__file__).resolve().parent.parent / "infinall_bridge_config.json").get()
+        cfg = ConfigManager(Path(r"d:\SMS\.Open-Code-InfinAll.ai\infinall_bridge_config.json")).get()
         for alias in ("gpt-6.2-astra", "gpt-6-astra", "gpt6-astra", "astra"):
             self.assertEqual(resolve_model(cfg, alias), "gpt-6.2-astra")
         members, chair = resolve_council_params(cfg, "council-deep")
@@ -818,7 +818,7 @@ class TestCouncilAstra62AndMaxThinkingAcrossModels(unittest.TestCase):
     def test_bridge_forces_xhigh_max_thinking_for_every_opencode_model(self) -> None:
         from fastapi.testclient import TestClient
 
-        real_cfg = ConfigManager(Path(__file__).resolve().parent.parent / "infinall_bridge_config.json").get()
+        real_cfg = ConfigManager(Path(r"d:\SMS\.Open-Code-InfinAll.ai\infinall_bridge_config.json")).get()
         seen_calls: list[tuple[str, bool, str, bool]] = []
         with tempfile.TemporaryDirectory() as td:
             _, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
@@ -903,12 +903,19 @@ class TestZeroRetryShieldAndFreshSessionCompaction(unittest.TestCase):
         err = p["error"]
         self.assertEqual(err["code"], "empty_response")
         self.assertEqual(err["type"], "infinall_terminal_error")
-        self.assertEqual(err["classification"], "content_blocked")
-        self.assertEqual(err["status"], "content_blocked")
-        self.assertEqual(err["error_type"], "content_blocked")
+        self.assertEqual(err["classification"], "empty_response")
+        self.assertEqual(err["status"], "empty_response")
+        self.assertEqual(err["error_type"], "empty_response")
         self.assertTrue(err["non_retryable"])
-        self.assertIn("[content_blocked]", err["message"])
+        self.assertNotIn("[content_blocked]", err["message"])
         self.assertIn("[content_policy: empty_response]", err["message"])
+
+        blocked = format_openai_error("Blocked by upstream safety policy.", True, "content_policy_block")["error"]
+        self.assertEqual(blocked["classification"], "content_blocked")
+        self.assertEqual(blocked["status"], "content_blocked")
+        self.assertEqual(blocked["error_type"], "content_blocked")
+        self.assertTrue(blocked["non_retryable"])
+        self.assertIn("[content_blocked]", blocked["message"])
 
     def test_duplicate_block_shield_stops_stream_retries_without_touching_pool(self) -> None:
         from fastapi.testclient import TestClient
@@ -934,14 +941,16 @@ class TestZeroRetryShieldAndFreshSessionCompaction(unittest.TestCase):
             with patch.object(eng, "chat_stream", side_effect=_fail_terminal):
                 r1 = client.post("/v1/chat/completions", json={"model": "claude-fable-5-2", "stream": True, "messages": msgs})
                 self.assertEqual(r1.status_code, 200)
-                self.assertIn("[content_blocked]", r1.text)
+                self.assertNotIn("[content_blocked]", r1.text)
+                self.assertIn("empty_response", r1.text)
                 self.assertIn("[content_policy: empty_response]", r1.text)
 
                 # Retry with exact same blocked prompt/model hits DuplicateBlockShield -> HTTP 400 JSON immediately, 0 upstream calls
                 r2 = client.post("/v1/chat/completions", json={"model": "claude-fable-5-2", "stream": True, "messages": msgs})
                 self.assertEqual(r2.status_code, 400)
                 self.assertTrue(r2.json()["error"]["shield_cached"])
-                self.assertEqual(r2.json()["error"]["classification"], "content_blocked")
+                self.assertEqual(r2.json()["error"]["classification"], "empty_response")
+                self.assertTrue(r2.json()["error"]["non_retryable"])
                 self.assertEqual(upstream_calls, 1)
 
     def test_recovery_and_model_switch_open_fresh_session_with_compacted_ledger(self) -> None:
@@ -1386,13 +1395,13 @@ class TestZeroRetryShieldAndFreshSessionCompaction(unittest.TestCase):
                         "tools": [{"type": "function", "function": {"name": "read", "parameters": {}}}],
                         "messages": [
                             {"role": "system", "content": "You name conversations so the user can find them later. Reply with only the title."},
-                            {"role": "user", "content": "Audit local bridge project files"},
+                            {"role": "user", "content": "Audit WhatsApp bridge project files"},
                         ],
                         "stream": False,
                     },
                 )
                 self.assertEqual(r.status_code, 200)
-                self.assertIn("Audit local bridge", r.json()["choices"][0]["message"]["content"])
+                self.assertIn("Audit WhatsApp bridge", r.json()["choices"][0]["message"]["content"])
 
         self.assertTrue(
             bridge_mod.is_compaction_request([{"role": "user", "content": "Please summarize the conversation above into a structured summary."}], tools=None)
@@ -2213,8 +2222,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
             self.assertIn("0 output before first token", err["message"])
             self.assertTrue(err["non_retryable"])
 
-        ui_guard_raw = os.environ.get("OPENCODE_UI_GUARD_PATH", "").strip()
-        ui_guard_path = Path(ui_guard_raw) if ui_guard_raw else Path("__absent_ui_guard__.py")
+        ui_guard_path = Path(r"D:\SMS\.hRhR_gateway-service\opencode_ui_guard.py")
         if ui_guard_path.is_file():
             ui_src = ui_guard_path.read_text(encoding="utf-8")
             self.assertNotIn("opencode-cli.exe", ui_src)
@@ -2229,8 +2237,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
         import threading
         from http.server import BaseHTTPRequestHandler, HTTPServer
 
-        ui_guard_raw = os.environ.get("OPENCODE_UI_GUARD_PATH", "").strip()
-        ui_guard_path = Path(ui_guard_raw) if ui_guard_raw else Path("__absent_ui_guard__.py")
+        ui_guard_path = Path(r"D:\SMS\.hRhR_gateway-service\opencode_ui_guard.py")
         if not ui_guard_path.is_file():
             self.skipTest("opencode_ui_guard.py not present")
 
@@ -2491,7 +2498,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
 
         # 7 parallel tool calls where call #2 grep is huge (32KB) and calls #3, #4, #5 are medium reads
         huge_grep = "\n".join(f"engines/mod_{i}.py:{i}: def fn_{i}(): pass" for i in range(900))
-        read_pk = "CORE_MODULE_UNIQUE_LINE_1\n" + ("kernel_step()\n" * 160) + "CORE_MODULE_TAIL_80"
+        read_pk = "PUZZLE_KERNEL_UNIQUE_LINE_1\n" + ("kernel_step()\n" * 160) + "PUZZLE_KERNEL_TAIL_80"
         read_cli = "CLI_PY_UNIQUE_LINE_1\n" + ("cli_arg()\n" * 140) + "CLI_PY_TAIL_80"
         read_agents = "AGENTS_UNIQUE_LINE_1\n" + ("rule_item()\n" * 140) + "AGENTS_TAIL_80"
 
@@ -2508,7 +2515,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
             {"role": "tool", "tool_call_id": "c4", "name": "read", "content": read_cli},
             {"role": "tool", "tool_call_id": "c5", "name": "read", "content": read_agents},
             {"role": "tool", "tool_call_id": "c6", "name": "shell", "content": "clean_tree_status_ok"},
-            {"role": "tool", "tool_call_id": "c7", "name": "shell", "content": "32 passed in 1.24s"},
+            {"role": "tool", "tool_call_id": "c7", "name": "shell", "content": "168 passed in 36.04s"},
         ]
         _, last_p, _ = prepare_infinall_turns_with_meta(
             conv,
@@ -2521,12 +2528,12 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
         # EVERY SINGLE ONE of the 7 calls and 100% of middle reads MUST survive intact!
         for cid in ("c1", "c2", "c3", "c4", "c5", "c6", "c7"):
             self.assertIn(cid, last_p)
-        self.assertIn("CORE_MODULE_UNIQUE_LINE_1", last_p)
-        self.assertIn("CORE_MODULE_TAIL_80", last_p)
+        self.assertIn("PUZZLE_KERNEL_UNIQUE_LINE_1", last_p)
+        self.assertIn("PUZZLE_KERNEL_TAIL_80", last_p)
         self.assertIn("CLI_PY_UNIQUE_LINE_1", last_p)
         self.assertIn("CLI_PY_TAIL_80", last_p)
         self.assertIn("AGENTS_UNIQUE_LINE_1", last_p)
-        self.assertIn("32 passed in 1.24s", last_p)
+        self.assertIn("168 passed in 36.04s", last_p)
         self.assertLessEqual(len(last_p), 24300)
 
         # Tool aliases & extended tool spec formatting (patch, skill, execute Code Mode, ls)
@@ -2713,7 +2720,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
         t_names = extract_tool_names(tools_req)
         self.assertEqual(t_names, ["read", "shell", "edit"])
         _, first_turn_p, _ = prepare_infinall_turns_with_meta(
-            [{"role": "user", "content": "Start Task Phase 1"}],
+            [{"role": "user", "content": "Start Sprint 10A"}],
             has_tools=True,
             max_history_chars=50000,
             keep_recent=4,
@@ -2894,7 +2901,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
                 yield {"type": "run_started", "run_id": "r_big", "account_email": "e1@ex.com"}
                 yield {"type": "text", "text": "OPUS_OK"}
 
-            big_hist = [{"role": "user", "content": "Start Task Phase 3"}]
+            big_hist = [{"role": "user", "content": "Start Sprint 10C"}]
             for idx_t in range(18):
                 big_hist.append({"role": "assistant", "content": "", "tool_calls": [{"id": f"c{idx_t}", "type": "function", "function": {"name": "read", "arguments": "{}"}}]})
                 big_hist.append({"role": "tool", "tool_call_id": f"c{idx_t}", "name": "read", "content": "Z" * 18000})
@@ -2943,7 +2950,7 @@ class TestEconnresetAndGracefulDrain(unittest.TestCase):
         self.assertTrue(short_c.endswith("نظيف") or "نظيف" in short_c)
 
         # Continuation phase prompt pushed into compacted middle must stay protected & ordered before tail
-        phase_prompt = "PHASE_2_UNIQUE_START: نفّذ المرحلة الثانية بالكامل وممنوع نسيان اختبار task_runner أو rate_calculator في الختام PHASE_2_UNIQUE_END"
+        phase_prompt = "PHASE_2_UNIQUE_START: نفّذ Sprint 10B بالكامل وممنوع نسيان اختبار deal_flow أو pricing_calculator في الختام PHASE_2_UNIQUE_END"
         conv = [
             {"role": "user", "content": "PHASE_1_PLAN_ANCHOR: اقرأ فقط"},
             {"role": "assistant", "content": "تمت الخطة."},
@@ -4528,6 +4535,1723 @@ class Test08HarResilienceAndAutoDiagnostics(unittest.TestCase):
             self.assertIn("empty_response", r.text)
             self.assertIn("infinall_terminal_error", r.text)
             self.assertNotIn('"finish_reason": "stop"', r.text)
+
+
+class PlanProtectionPhase12Tests(unittest.TestCase):
+    """Phase 1 + 2 unit tests for plan-aware compaction, Durable Plan Store, and Context Preflight Gate."""
+
+    @staticmethod
+    def _build_11_pass_plan(body_repeat: int = 12) -> str:
+        blocks = []
+        for i in range(11):
+            body = f"Details for pass {i}. " * body_repeat
+            if i == 1:
+                body += "\n- [ ] Check pending item 2 and item 3.\n"
+            if i == 6:
+                body += "\n- [ ] ACTIVE_PASS6_MARKER must run regression tests.\n"
+            blocks.append(f"## PASS {i}\n{body}")
+        blocks.append("## GATE 7\nMust verify 8 or 10 requests. DO_NOT_CONTINUE_WITHOUT_TESTS. ممنوع التنفيذ بدون اختبار.")
+        return "\n\n".join(blocks)
+
+    def test_plan_detector_handles_arabic_english_and_ignores_code_fences_and_tool_outputs(self) -> None:
+        from infinall_runtime.prompting import detect_structured_plan
+
+        ar_plan = (
+            "## المرحلة 1\nيجب فحص الملفات.\n"
+            "## المرحلة 2\nممنوع التعديل قبل المراجعة.\n"
+            "## بوابة 1\nشرط النجاح: كل الاختبارات تمر.\n"
+            "## بوابة 2\nلا تنفذ بدون تأكيد."
+        )
+        self.assertTrue(detect_structured_plan(ar_plan)["is_plan"])
+
+        normal_ar = "بص يا صديقي عايزك تشوفلي ليه السكربت ده بطيء شوية لما يفتح الملف، وقولي رأيك."
+        self.assertFalse(detect_structured_plan(normal_ar)["is_plan"])
+
+        code_only = "Here is a snippet:\n```markdown\n## PASS 0\n## PASS 1\n## GATE 1\nmust never stop\n```\nWhat do you think?"
+        self.assertFalse(detect_structured_plan(code_only)["is_plan"])
+
+        tool_blob = "[Tool Output (read/1)]: ## PASS 0\n## PASS 1\n## GATE 1\nmust never stop"
+        self.assertFalse(detect_structured_plan(tool_blob)["is_plan"])
+
+    def test_plan_aware_compaction_keeps_all_pass_0_to_10_and_gate_7_on_fable(self) -> None:
+        from infinall_runtime.prompting import prepare_infinall_turns_with_meta
+
+        plan_txt = self._build_11_pass_plan(body_repeat=35)
+        msgs = [{"role": "user", "content": plan_txt}, {"role": "assistant", "content": "Ack."}]
+        for k in range(12):
+            msgs.append({"role": "assistant", "content": f"Step {k} tool run", "tool_calls": [{"id": f"c{k}", "type": "function", "function": {"name": "read", "arguments": "{}"}}]})
+            msgs.append({"role": "tool", "tool_call_id": f"c{k}", "name": "read", "content": ("X" * 3500)})
+
+        hist, last_p, meta = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=True,
+            max_history_chars=36000,
+            keep_recent=6,
+            strip_tags=[],
+            anchor_max_chars=12000,
+            plan_aware=True,
+        )
+        joined = "\n".join(m["content"] for m in hist) + "\n" + last_p
+        for i in range(11):
+            self.assertIn(f"PASS {i}", joined)
+        self.assertIn("GATE 7", joined)
+        self.assertIn("DO_NOT_CONTINUE_WITHOUT_TESTS", joined)
+        self.assertEqual(meta["plan_sections_retained"], 12)
+
+    def test_weighted_anchor_gives_unused_assistant_budget_to_structured_plan(self) -> None:
+        from infinall_runtime.prompting import _allocate_weighted_anchor_caps
+
+        plan_txt = self._build_11_pass_plan(body_repeat=20)
+        caps = _allocate_weighted_anchor_caps(
+            [{"role": "user", "content": plan_txt}, {"role": "assistant", "content": "Understood."}],
+            12000,
+        )
+        self.assertGreater(caps[0], 9000)
+        self.assertLessEqual(caps[1], 100)
+
+    def test_middle_structured_plan_promoted_from_omitted_instead_of_150_char_clip(self) -> None:
+        from infinall_runtime.prompting import prepare_infinall_turns_with_meta
+
+        plan_txt = self._build_11_pass_plan(body_repeat=15)
+        msgs = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi"},
+            {"role": "user", "content": plan_txt},
+            {"role": "assistant", "content": "Got the plan."},
+        ]
+        for k in range(10):
+            msgs.append({"role": "user", "content": f"ابدأ خطوة {k}"})
+            msgs.append({"role": "assistant", "content": "OK " + ("Z" * 2800)})
+
+        hist, _last, meta = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=False,
+            max_history_chars=24000,
+            keep_recent=4,
+            strip_tags=[],
+            plan_aware=True,
+        )
+        joined = "\n".join(m["content"] for m in hist)
+        self.assertGreaterEqual(meta["structured_plans_promoted"], 1)
+        for i in range(11):
+            self.assertIn(f"PASS {i}", joined)
+        self.assertIn("GATE 7", joined)
+
+    def test_pinned_goal_structured_plan_over_2400_chars_retains_all_11_pass_headers(self) -> None:
+        from infinall_runtime.prompting import prepare_infinall_turns_with_meta
+
+        plan_txt = self._build_11_pass_plan(body_repeat=18)
+        self.assertGreater(len(plan_txt), 2400)
+        msgs = [
+            {"role": "user", "content": plan_txt},
+            {"role": "assistant", "content": "Running tools", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Y" * 26000},
+            {"role": "assistant", "content": "More tools", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c2", "name": "read", "content": "Z" * 4000},
+        ]
+        _hist, last_p, _meta = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=True,
+            max_history_chars=60000,
+            keep_recent=4,
+            strip_tags=[],
+            pinned_goal_max_chars=2400,
+            plan_aware=True,
+            structured_plan_pinned_max_chars=8000,
+        )
+        self.assertIn("<ACTIVE_USER_GOAL_PINNED>", last_p)
+        pinned_block = last_p.split("<ACTIVE_USER_GOAL_PINNED>", 1)[1].split("</ACTIVE_USER_GOAL_PINNED>", 1)[0]
+        for i in range(11):
+            self.assertIn(f"PASS {i}", pinned_block)
+        self.assertIn("GATE 7", pinned_block)
+
+    def test_oversized_plan_uses_skeleton_or_emergency_without_dropping_any_section_id(self) -> None:
+        from infinall_runtime.prompting import compress_plan_preserving
+
+        huge_plan = self._build_11_pass_plan(body_repeat=120)
+        out, meta = compress_plan_preserving(huge_plan, 1800, active_hint="PASS 6")
+        self.assertLessEqual(len(out), 1800)
+        self.assertIn(meta["mode"], {"skeleton", "emergency", "normal"})
+        for i in range(11):
+            self.assertIn(f"PASS {i}", out)
+        self.assertIn("GATE 7", out)
+
+    def test_completion_records_deterministic_evidence_and_ignores_assistant_only_claim(self) -> None:
+        from infinall_runtime.prompting import extract_completion_records
+
+        omitted = [
+            {"role": "assistant", "content": "All 99 tests passed!"},
+            {"role": "user", "content": "[Tool Output (shell/1)]: Command exited with code 0.\nRan 80 tests in 20.6s\nOK"},
+            {"role": "user", "content": "ممنوع تخطي الاختبارات"},
+        ]
+        recs = extract_completion_records(omitted)
+        self.assertEqual(len(recs), 2)
+        self.assertEqual(recs[0]["status"], "OK")
+        self.assertEqual(recs[0]["explicit_test_count"], 80)
+        self.assertEqual(recs[1]["status"], "DECISION")
+
+    def test_plan_injection_block_is_stripped_and_cannot_self_reinject(self) -> None:
+        from infinall_runtime.prompting import detect_structured_plan, strip_plan_injection_blocks
+
+        injected = (
+            "<!-- infinall-plan-injection:id=plan_loop:rev=1:mode=failsafe_all_incomplete -->\n"
+            + self._build_11_pass_plan(body_repeat=4)
+            + "\n<!-- /infinall-plan-injection -->\n\nكمل لو سمحت"
+        )
+        for _ in range(10):
+            cleaned = strip_plan_injection_blocks(injected).strip()
+            self.assertEqual(cleaned, "كمل لو سمحت")
+            detected = detect_structured_plan(injected)
+            self.assertFalse(detected["is_plan"])
+            self.assertEqual(detected["section_count"], 0)
+
+    def test_resolve_active_bundle_hard_caps_80_sections_and_stays_stable(self) -> None:
+        from infinall_runtime.plan_store import resolve_active_bundle
+
+        snap = {
+            "plan_id": "plan_cap80",
+            "revision": 1,
+            "active_constraints": ["- ممنوع لمس --Copy", "- - must not push"],
+            "sections": [
+                {"section_id": f"PASS {i}", "kind": "pass", "title": f"## PASS {i}", "body": "x" * 2000, "status": "pending"}
+                for i in range(80)
+            ],
+        }
+        lengths = set()
+        for _ in range(10):
+            failsafe = resolve_active_bundle(snap, phase_hint=None, max_chars=30000, max_sections=6)
+            self.assertEqual(failsafe["mode"], "failsafe_all_incomplete")
+            self.assertLessEqual(len(failsafe["text"]), 30000)
+            self.assertLessEqual(len(failsafe["included_section_ids"]), 6)
+            self.assertNotIn("- -", failsafe["text"])
+            self.assertIn("- PASS 79 [pending]", failsafe["text"])
+            lengths.add(len(failsafe["text"]))
+        self.assertEqual(len(lengths), 1)
+
+        targeted = resolve_active_bundle(snap, phase_hint="PASS 40", max_chars=30000, max_sections=6)
+        self.assertEqual(targeted["included_section_ids"][0], "PASS 40")
+        self.assertLessEqual(len(targeted["text"]), 30000)
+
+        snap["sections"][40]["body"] = "y" * 60000
+        huge = resolve_active_bundle(snap, phase_hint="PASS 40", max_chars=30000, max_sections=6)
+        self.assertLessEqual(len(huge["text"]), 30000)
+        self.assertTrue(huge["truncated"])
+        self.assertEqual(huge["included_section_ids"][0], "PASS 40")
+
+    def test_plan_store_dual_key_lookup_and_single_section_pass7_revision_supersession(self) -> None:
+        from infinall_runtime.plan_store import derive_session_keys, load_active_plan, upsert_detected_plan
+
+        with tempfile.TemporaryDirectory() as td:
+            store_dir = Path(td) / "plans"
+            plan_v1 = self._build_11_pass_plan(body_repeat=3)
+            keys = derive_session_keys(explicit_session_id="ses_pc2_test", root_sig="root_abc")
+            snap1 = upsert_detected_plan(store_dir, keys, plan_v1)
+            self.assertEqual(snap1["revision"], 1)
+
+            # Duplicate upsert is idempotent
+            snap_dup = upsert_detected_plan(store_dir, keys, plan_v1)
+            self.assertEqual(snap_dup["revision"], 1)
+
+            # Modify only PASS 7
+            plan_v2 = plan_v1.replace("Details for pass 7.", "UPDATED_PASS7_INSTRUCTION.")
+            snap2 = upsert_detected_plan(store_dir, keys, plan_v2)
+            self.assertEqual(snap2["revision"], 2)
+
+            superseded = [s for s in snap2["sections"] if s["status"] == "superseded"]
+            self.assertEqual(len(superseded), 1)
+            self.assertEqual(superseded[0]["section_id"], "PASS 7")
+
+            active_p6_v1 = next(s for s in snap1["sections"] if s["section_id"] == "PASS 6")
+            active_p6_v2 = next(s for s in snap2["sections"] if s["section_id"] == "PASS 6" and s["status"] != "superseded")
+            self.assertEqual(active_p6_v1["sha256"], active_p6_v2["sha256"])
+
+            # Fallback lookup by plan_sha256 if root_sig changes
+            fb_keys = derive_session_keys(root_sig="changed_root", plan_sha256=snap2["plan_sha256"])
+            loaded = load_active_plan(store_dir, fb_keys)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["revision"], 2)
+
+    def test_plan_store_path_containment_forbids_workspace_and_quarantines_corrupt_json(self) -> None:
+        from infinall_runtime.plan_store import (
+            PlanStoreCorruptionError,
+            PlanStorePathError,
+            derive_session_keys,
+            load_active_plan,
+            resolve_plan_store_dir,
+            upsert_detected_plan,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "user_project"
+            ws.mkdir()
+            with self.assertRaises(PlanStorePathError):
+                resolve_plan_store_dir(str(ws / "plans"), workspace_root=ws)
+            with self.assertRaises(PlanStorePathError):
+                resolve_plan_store_dir("../escape", workspace_root=ws, base_dir=Path(td))
+
+            ext_dir = resolve_plan_store_dir(str(Path(td) / "external_plans"), workspace_root=ws)
+            keys = derive_session_keys(explicit_session_id="ses_corrupt")
+            upsert_detected_plan(ext_dir, keys, self._build_11_pass_plan(body_repeat=2))
+            self.assertEqual(list(ws.iterdir()), [])  # Zero files written inside user workspace
+
+            for json_file in ext_dir.glob("*.json"):
+                json_file.write_text("{corrupt json", encoding="utf-8")
+            with self.assertRaises(PlanStoreCorruptionError):
+                load_active_plan(ext_dir, keys)
+            self.assertTrue(list(ext_dir.glob("*.quarantine.json")))
+
+    def test_plan_store_detects_explicit_phase_or_failsafe_all_incomplete(self) -> None:
+        from infinall_runtime.plan_store import (
+            derive_session_keys,
+            detect_active_phase_hint,
+            resolve_active_bundle,
+            upsert_detected_plan,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            store_dir = Path(td) / "plans"
+            plan = self._build_11_pass_plan(body_repeat=2)
+            snap = upsert_detected_plan(store_dir, derive_session_keys(explicit_session_id="ses_phase"), plan)
+
+            hint = detect_active_phase_hint([{"role": "user", "content": "نفذ PASS 6 دلوقتي"}])
+            self.assertEqual(hint, "PASS 6")
+            targeted = resolve_active_bundle(snap, phase_hint=hint)
+            self.assertEqual(targeted["mode"], "targeted_phase")
+            self.assertIn("ACTIVE_PASS6_MARKER", targeted["text"])
+
+            # Fail-safe when no explicit marker exists
+            self.assertIsNone(detect_active_phase_hint([{"role": "user", "content": "كمل لو سمحت"}]))
+            failsafe = resolve_active_bundle(snap, phase_hint=None)
+            self.assertEqual(failsafe["mode"], "failsafe_all_incomplete")
+            for i in range(11):
+                self.assertIn(f"PASS {i}", failsafe["text"])
+
+    def test_context_guard_total_input_budget_states_titling_bypass_and_local_pause_contract(self) -> None:
+        from infinall_runtime.context_guard import (
+            evaluate_preflight,
+            format_local_guard_pause_payload,
+            measure_total_input,
+            validate_plan_coverage,
+        )
+
+        budget = measure_total_input(
+            system_prompt="SYS" * 100,
+            tools=[{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}],
+            history_turns=[{"role": "user", "content": "PASS 0 PASS 1"}],
+            last_prompt="Continue",
+            protocol_overhead_chars=2000,
+            safety_reserve_chars=12000,
+        )
+        self.assertGreater(budget.canonical_tool_schema_chars, 20)
+        self.assertEqual(
+            budget.total_input_chars,
+            budget.system_chars
+            + budget.canonical_tool_schema_chars
+            + budget.history_chars
+            + budget.last_prompt_chars
+            + budget.protocol_overhead_chars
+            + budget.safety_reserve_chars,
+        )
+
+        # Titling bypass stays SAFE even over ceiling
+        d_title = evaluate_preflight(budget, safe_ceiling_chars=100, is_titling=True)
+        self.assertEqual(d_title.state, "SAFE")
+        self.assertTrue(d_title.titling_bypassed)
+
+        # Over ceiling -> BLOCKED + valid SSE HTTP 200 payload contract
+        d_block = evaluate_preflight(budget, safe_ceiling_chars=budget.total_input_chars - 1)
+        self.assertEqual(d_block.state, "BLOCKED")
+        sse_lines = format_local_guard_pause_payload(d_block, "claude-fable-5-2", stream=True)
+        self.assertIn('"finish_reason": "stop"', "".join(sse_lines))
+        self.assertEqual(sse_lines[-1], "data: [DONE]\n\n")
+
+        # Missing active sections without store -> BLOCKED; with store -> SAFE
+        cov_miss = validate_plan_coverage("PASS 0 only", ["PASS 0", "PASS 6"], store_backed=False)
+        self.assertFalse(cov_miss.ok)
+        self.assertEqual(evaluate_preflight(budget, safe_ceiling_chars=500000, coverage=cov_miss).state, "BLOCKED")
+        cov_store = validate_plan_coverage("PASS 0 only", ["PASS 0", "PASS 6"], store_backed=True, snapshot_valid=True)
+        self.assertTrue(cov_store.ok)
+        self.assertEqual(evaluate_preflight(budget, safe_ceiling_chars=500000, coverage=cov_store).state, "SAFE")
+
+        # Warning acknowledged prevents loop
+        d_warn = evaluate_preflight(budget, safe_ceiling_chars=500000, has_unverified_truncation=True, warning_acknowledged=False)
+        self.assertEqual(d_warn.state, "WARNING")
+        d_ack = evaluate_preflight(budget, safe_ceiling_chars=500000, has_unverified_truncation=True, warning_acknowledged=True)
+        self.assertEqual(d_ack.state, "SAFE")
+
+        # Corrupt store -> RECOVERY_REQUIRED
+        d_rec = evaluate_preflight(budget, safe_ceiling_chars=500000, store_corrupt=True)
+        self.assertEqual(d_rec.state, "RECOVERY_REQUIRED")
+
+    def test_config_context_guard_and_plan_store_disabled_by_default_and_validated(self) -> None:
+        import copy
+        from infinall_runtime.config import DEFAULT_CONFIG_PATH, load_json_safe, validate_config_dict
+        from infinall_runtime.contracts import InfinallConfigError
+
+        raw = load_json_safe(DEFAULT_CONFIG_PATH, {})
+        validated = validate_config_dict(raw)
+        self.assertTrue(validated["context_guard"]["enabled"])
+        self.assertTrue(validated["context_guard"]["shadow_mode"])
+        self.assertTrue(validated["plan_store"]["enabled"])
+        self.assertTrue(validated["plan_store"]["auto_reinject"])
+
+        bad = copy.deepcopy(raw)
+        bad["context_guard"]["enabled"] = "yes"
+        with self.assertRaises(InfinallConfigError):
+            validate_config_dict(bad)
+
+    def test_structured_plan_history_ratio_parameter_changes_retained_plan_cap(self) -> None:
+        from infinall_runtime.prompting import prepare_infinall_turns_with_meta
+
+        # Build a large 11-pass plan (~45K chars) and force compaction with different ratios
+        plan_txt = self._build_11_pass_plan(body_repeat=120)
+        msgs = [{"role": "user", "content": plan_txt}, {"role": "assistant", "content": "Ack."}]
+        for k in range(8):
+            msgs.append({"role": "user", "content": f"Step {k}"})
+            msgs.append({"role": "assistant", "content": "A" * 4000})
+
+        hist_small, _, _ = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=False,
+            max_history_chars=40000,
+            keep_recent=4,
+            strip_tags=[],
+            anchor_max_chars=4000,
+            plan_aware=True,
+            structured_plan_max_chars=30000,
+            structured_plan_history_ratio=0.15,
+        )
+        hist_large, _, _ = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=False,
+            max_history_chars=40000,
+            keep_recent=4,
+            strip_tags=[],
+            anchor_max_chars=4000,
+            plan_aware=True,
+            structured_plan_max_chars=30000,
+            structured_plan_history_ratio=0.45,
+        )
+        self.assertLess(len(hist_small[0]["content"]), len(hist_large[0]["content"]))
+        self.assertLessEqual(len(hist_small[0]["content"]), 6000)
+        self.assertGreater(len(hist_large[0]["content"]), 6000)
+
+    def test_context_guard_fable_char_ceiling_warns_near_limit_and_blocks_above(self) -> None:
+        from infinall_runtime.config import DEFAULT_CONFIG_PATH, load_json_safe
+        from infinall_runtime.context_guard import evaluate_preflight, measure_total_input, resolve_safe_ceiling
+
+        raw = load_json_safe(DEFAULT_CONFIG_PATH, {})
+        fable_ceiling = resolve_safe_ceiling(raw, "claude-fable-5-2")
+        self.assertEqual(fable_ceiling, 180000)
+
+        # Near limit (>= 85% of 180000 = 153000 chars) -> WARNING
+        warn_ratio = float(raw["context_guard"]["warning_ratio"])
+        near_chars = int(fable_ceiling * warn_ratio)
+        b_near = measure_total_input(
+            system_prompt="S" * 1000,
+            tools=None,
+            history_turns=[{"role": "user", "content": "H" * near_chars}],
+            last_prompt="Go",
+            protocol_overhead_chars=2000,
+            safety_reserve_chars=12000,
+        )
+        # Keep total strictly inside ceiling but >= warning threshold
+        if b_near.total_input_chars > fable_ceiling:
+            excess = b_near.total_input_chars - (fable_ceiling - 100)
+            b_near = measure_total_input(
+                system_prompt="S" * 1000,
+                tools=None,
+                history_turns=[{"role": "user", "content": "H" * (near_chars - excess)}],
+                last_prompt="Go",
+                protocol_overhead_chars=2000,
+                safety_reserve_chars=12000,
+            )
+        d_near = evaluate_preflight(b_near, fable_ceiling, warning_ratio=warn_ratio)
+        self.assertEqual(d_near.state, "WARNING")
+
+        # Above 180000 chars -> BLOCKED
+        b_over = measure_total_input(
+            system_prompt="S" * 1000,
+            tools=None,
+            history_turns=[{"role": "user", "content": "H" * fable_ceiling}],
+            last_prompt="Go",
+            protocol_overhead_chars=2000,
+            safety_reserve_chars=12000,
+        )
+        d_over = evaluate_preflight(b_over, fable_ceiling, warning_ratio=warn_ratio)
+        self.assertEqual(d_over.state, "BLOCKED")
+
+
+class ShadowModePhase3BridgeTests(unittest.TestCase):
+    """Phase 3 integration tests from bridge HTTP entrypoint to evaluate_preflight in Shadow Mode."""
+
+    def test_phase3_bridge_shadow_mode_wires_config_warning_ratio_and_structured_plan_settings_without_blocking(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["context_guard"] = {
+                "enabled": True,
+                "shadow_mode": True,
+                "warning_ratio": 0.12,
+                "safety_reserve_chars": 12000,
+                "protocol_overhead_chars": 2000,
+                "chars_per_token_safe": 2.4,
+                "hard_ceiling_chars": 420000,
+                "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+            }
+            raw["compaction"]["structured_plan_history_ratio"] = 0.33
+            raw["compaction"]["structured_plan_max_chars"] = 30000
+            raw["compaction"]["structured_plan_pinned_max_chars"] = 8000
+            raw["plan_store"] = {"enabled": False, "auto_reinject": False}
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+            captured_kw: Dict[str, Any] = {}
+            orig_prep = bridge.prepare_infinall_turns_with_meta
+
+            def _spy_prep(*args, **kwargs):
+                captured_kw.update(kwargs)
+                return orig_prep(*args, **kwargs)
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_shadow1", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Normal upstream answer."}
+                yield {"type": "run_end", "status": "completed"}
+
+            secret_phrase = "SECRET_PROMPT_BODY_SHOULD_NOT_BE_LOGGED"
+            with patch.object(bridge, "prepare_infinall_turns_with_meta", side_effect=_spy_prep):
+                with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                    r = tc.post(
+                        "/v1/chat/completions",
+                        json={
+                            "model": "claude-fable-5-2",
+                            "stream": False,
+                            "messages": [{"role": "user", "content": f"Hello {secret_phrase} " + ("W" * 10000)}],
+                        },
+                    )
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertEqual(body["choices"][0]["message"]["content"], "Normal upstream answer.")
+            self.assertNotIn("تحذير", body["choices"][0]["message"]["content"])
+            self.assertFalse(captured_kw["plan_aware"])
+            self.assertAlmostEqual(captured_kw["structured_plan_history_ratio"], 0.33)
+            self.assertEqual(captured_kw["structured_plan_max_chars"], 30000)
+            self.assertEqual(captured_kw["structured_plan_pinned_max_chars"], 8000)
+
+            shadows = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "context_guard_shadow"]
+            self.assertEqual(len(shadows), 1)
+            sh = shadows[0]
+            self.assertEqual(sh["state"], "WARNING")
+            self.assertAlmostEqual(sh["warning_ratio"], 0.12)
+            self.assertTrue(sh["shadow_mode"])
+            self.assertNotIn(secret_phrase, json.dumps(sh))
+
+    def test_phase3_bridge_titling_bypass_records_safe_shadow_and_kill_switch_disables_guard(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["context_guard"] = {
+                "enabled": True,
+                "shadow_mode": True,
+                "warning_ratio": 0.85,
+                "safety_reserve_chars": 12000,
+                "protocol_overhead_chars": 2000,
+                "chars_per_token_safe": 2.4,
+                "hard_ceiling_chars": 420000,
+                "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+            r_title = tc.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "claude-fable-5-2",
+                    "stream": False,
+                    "max_tokens": 16,
+                    "messages": [
+                        {"role": "system", "content": "You name conversations so the user can find them later. Reply with only the title."},
+                        {"role": "user", "content": "Fix login bug"},
+                    ],
+                },
+            )
+            self.assertEqual(r_title.status_code, 200)
+            shadows = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "context_guard_shadow"]
+            self.assertEqual(len(shadows), 1)
+            self.assertEqual(shadows[0]["state"], "SAFE")
+            self.assertEqual(shadows[0]["reason"], "titling_bypass")
+            self.assertTrue(shadows[0]["is_titling"])
+
+            # Kill switch: context_guard.enabled = false -> zero new shadow records
+            raw["context_guard"]["enabled"] = False
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_kill", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Kill switch ok."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r_off = tc.post(
+                    "/v1/chat/completions",
+                    json={"model": "claude-fable-5-2", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                )
+            self.assertEqual(r_off.status_code, 200)
+            shadows_after = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "context_guard_shadow"]
+            self.assertEqual(len(shadows_after), 1)
+
+    def test_phase3_regression_fixture_active_user_goal_pinned_truncated_at_boundary_logged_in_shadow(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["context_guard"] = {
+                "enabled": True,
+                "shadow_mode": True,
+                "warning_ratio": 0.85,
+                "safety_reserve_chars": 12000,
+                "protocol_overhead_chars": 2000,
+                "chars_per_token_safe": 2.4,
+                "hard_ceiling_chars": 420000,
+                "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+            }
+            raw["plan_store"] = {"enabled": False, "auto_reinject": False}
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+            plan_txt = PlanProtectionPhase12Tests._build_11_pass_plan(body_repeat=18)
+            captured_prompts: List[str] = []
+
+            def _fake_stream(**kw):
+                captured_prompts.append(str(kw.get("message") or kw.get("prompt") or ""))
+                yield {"type": "run_started", "run_id": "r_fix", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Shadow pass completed."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "tools": [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}],
+                        "messages": [
+                            {"role": "user", "content": plan_txt},
+                            {"role": "assistant", "content": "Reading", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                            {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Y" * 26000},
+                            {"role": "assistant", "content": "Reading 2", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                            {"role": "tool", "tool_call_id": "c2", "name": "read", "content": "Z" * 4000},
+                        ],
+                    },
+                )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["choices"][0]["message"]["content"], "Shadow pass completed.")
+            self.assertIn("<ACTIVE_USER_GOAL_PINNED>", captured_prompts[0])
+            self.assertIn("[TRUNCATED_AT_BOUNDARY]", captured_prompts[0])
+
+            shadows = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "context_guard_shadow"]
+            self.assertEqual(len(shadows), 1)
+            self.assertEqual(shadows[0]["state"], "WARNING")
+            self.assertEqual(shadows[0]["reason"], "unverified_user_instruction_truncation")
+            self.assertTrue(shadows[0]["has_structured_plan"])
+
+    def test_phase3_shadow_exception_isolated_on_main_and_titling_and_double_failure(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["context_guard"] = {
+                "enabled": True,
+                "shadow_mode": True,
+                "warning_ratio": 0.85,
+                "safety_reserve_chars": 12000,
+                "protocol_overhead_chars": 2000,
+                "chars_per_token_safe": 2.4,
+                "hard_ceiling_chars": 420000,
+                "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            secret_msg = "SECRET_USER_PLAN_SHOULD_NOT_LEAK_ON_ERROR"
+
+            def _boom(*_a, **_kw):
+                raise RuntimeError(f"boom:{secret_msg}")
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_iso", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Live answer survived."}
+                yield {"type": "run_end", "status": "completed"}
+
+            # 1. Exception in main shadow path does not affect live request
+            with patch.object(bridge, "measure_total_input", side_effect=_boom):
+                with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                    r_main = tc.post(
+                        "/v1/chat/completions",
+                        json={"model": "claude-fable-5-2", "stream": False, "messages": [{"role": "user", "content": secret_msg}]},
+                    )
+            self.assertEqual(r_main.status_code, 200)
+            self.assertEqual(r_main.json()["choices"][0]["message"]["content"], "Live answer survived.")
+
+            # 2. Exception in titling shadow path does not block title generation
+            with patch.object(bridge, "measure_total_input", side_effect=_boom):
+                r_title = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "max_tokens": 16,
+                        "messages": [
+                            {"role": "system", "content": "You name conversations so the user can find them later. Reply with only the title."},
+                            {"role": "user", "content": secret_msg},
+                        ],
+                    },
+                )
+            self.assertEqual(r_title.status_code, 200)
+            self.assertTrue(r_title.json()["choices"][0]["message"]["content"])
+
+            errs = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "context_guard_shadow_error"]
+            self.assertEqual(len(errs), 2)
+            self.assertEqual(errs[0]["error_type"], "RuntimeError")
+            self.assertFalse(errs[0]["is_titling"])
+            self.assertTrue(errs[1]["is_titling"])
+            self.assertNotIn(secret_msg, json.dumps(errs))
+
+            # 3. Even if recording context_guard_shadow_error itself fails, live request succeeds
+            with patch.object(bridge, "measure_total_input", side_effect=_boom):
+                with patch.object(tel, "record_incident", side_effect=OSError("disk full")):
+                    with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                        r_dbl = tc.post(
+                            "/v1/chat/completions",
+                            json={"model": "claude-fable-5-2", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                        )
+            self.assertEqual(r_dbl.status_code, 200)
+            self.assertEqual(r_dbl.json()["choices"][0]["message"]["content"], "Live answer survived.")
+
+    def test_phase3_shadow_mode_false_disables_shadow_even_when_enabled_true(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["context_guard"] = {
+                "enabled": True,
+                "shadow_mode": False,
+                "warning_ratio": 0.85,
+                "safety_reserve_chars": 12000,
+                "protocol_overhead_chars": 2000,
+                "chars_per_token_safe": 2.4,
+                "hard_ceiling_chars": 420000,
+                "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_sm_off", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Shadow off ok."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(bridge, "measure_total_input", side_effect=AssertionError("must not run")):
+                with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                    r = tc.post(
+                        "/v1/chat/completions",
+                        json={"model": "claude-fable-5-2", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                    )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["choices"][0]["message"]["content"], "Shadow off ok.")
+            shadows = [inc for inc in tel.summary()["recent_incidents"] if str(inc.get("kind") or "").startswith("context_guard_shadow")]
+            self.assertEqual(shadows, [])
+
+
+class Phase4AutoReinjectAndPinnedGoalTests(unittest.TestCase):
+    """Phase 4 tests: shadow non-dict guard, ACTIVE_USER_GOAL_PINNED preservation/splitting, and plan_store auto_reinject."""
+
+    def test_phase4_shadow_non_dict_context_guard_does_not_crash_live_request(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_nondict", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Survived non-dict."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(type(mgr.get()), "context_guard", new_callable=unittest.mock.PropertyMock, return_value="not_a_dict"):
+                with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                    r = tc.post(
+                        "/v1/chat/completions",
+                        json={"model": "claude-fable-5-2", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                    )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["choices"][0]["message"]["content"], "Survived non-dict.")
+
+    def test_phase4_regression_fixture_phase3_report_2800_chars_pinned_in_full_without_truncation(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["plan_store"] = {
+                "enabled": True,
+                "auto_reinject": True,
+                "dir": str(Path(td) / "ext_plans"),
+                "max_revisions": 10,
+                "retention_days": 30,
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            # ~2.8K char realistic delivery report (not a PASS 0..10 plan)
+            report_goal = (
+                "تم تنفيذ تقفيلة الأمان المحدودة للمرحلة 3 فقط في المسار الأصلي.\n"
+                + ("تفاصيل التحقق والاختبارات والأوامر والنتائج المؤكدة: " * 52)
+                + "\nTAIL_MARKER_PHASE3_END: كل البنود مقفولة بنجاح."
+            )
+            self.assertGreater(len(report_goal), 2800)
+            captured: List[str] = []
+
+            def _fake_stream(**kw):
+                captured.append(str(kw.get("message") or kw.get("prompt") or ""))
+                yield {"type": "run_started", "run_id": "r_p4_28k", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Phase 4 pinned ok."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "tools": [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}],
+                        "messages": [
+                            {"role": "user", "content": report_goal},
+                            {"role": "assistant", "content": "Reading", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                            {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Y" * 26000},
+                            {"role": "assistant", "content": "Reading 2", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                            {"role": "tool", "tool_call_id": "c2", "name": "read", "content": "Z" * 4000},
+                        ],
+                    },
+                )
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("<ACTIVE_USER_GOAL_PINNED>", captured[0])
+            self.assertNotIn("[TRUNCATED_AT_BOUNDARY]", captured[0])
+            self.assertIn("TAIL_MARKER_PHASE3_END", captured[0])
+
+    def test_phase4_very_long_pinned_goal_splits_sequentially_with_part_markers(self) -> None:
+        from infinall_runtime.prompting import format_pinned_goal_blocks
+
+        long_goal = "\n".join(f"Line {i}: keep full user instruction without silent clipping." for i in range(120))
+        out = format_pinned_goal_blocks(long_goal, single_block_max_chars=2400, chunk_max_chars=2000)
+        self.assertNotIn("[TRUNCATED_AT_BOUNDARY]", out)
+        self.assertIn('<ACTIVE_USER_GOAL_PINNED part="1/', out)
+        self.assertIn('<ACTIVE_USER_GOAL_PINNED part="2/', out)
+        self.assertIn("Line 0:", out)
+        self.assertIn("Line 119:", out)
+
+    def test_phase4_bridge_plan_store_and_auto_reinject_end_to_end_survives_compaction(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            ext_plans = Path(td) / "ext_plans"
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["plan_store"] = {
+                "enabled": True,
+                "auto_reinject": True,
+                "dir": str(ext_plans),
+                "max_revisions": 10,
+                "retention_days": 30,
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            plan_txt = PlanProtectionPhase12Tests._build_11_pass_plan(body_repeat=30)
+            msgs: List[Dict[str, Any]] = [
+                {"role": "user", "content": plan_txt},
+                {"role": "assistant", "content": "Understood."},
+            ]
+            for k in range(12):
+                msgs.append({"role": "user", "content": f"Step {k}"})
+                msgs.append({"role": "assistant", "content": "B" * 12000})
+            msgs.append({"role": "user", "content": "نفذ PASS 6 دلوقتي"})
+
+            captured_prompt: List[str] = []
+            captured_hist: List[Any] = []
+
+            def _fake_stream(**kw):
+                captured_prompt.append(str(kw.get("message") or kw.get("prompt") or ""))
+                captured_hist.append(kw.get("history"))
+                yield {"type": "run_started", "run_id": "r_p4_e2e", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Executing PASS 6 with full plan."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={"model": "claude-fable-5-2", "stream": False, "messages": msgs},
+                )
+            self.assertEqual(r.status_code, 200)
+            joined_all = captured_prompt[0] + "\n" + json.dumps(captured_hist[0], ensure_ascii=False)
+            self.assertIn("ACTIVE_PASS6_MARKER", joined_all)
+            self.assertIn("GATE 7", joined_all)
+            self.assertNotIn("ابعتلي PASS 2–10 تاني", r.json()["choices"][0]["message"]["content"])
+            self.assertTrue(list(ext_plans.glob("*.json")))
+
+    def test_phase4_reinject_records_safe_non_failure_telemetry_incident(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["plan_store"] = {
+                "enabled": True,
+                "auto_reinject": True,
+                "dir": str(Path(td) / "ext_plans"),
+                "max_revisions": 10,
+                "retention_days": 30,
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+
+            plan_txt = PlanProtectionPhase12Tests._build_11_pass_plan(body_repeat=30)
+            msgs: List[Dict[str, Any]] = [
+                {"role": "user", "content": plan_txt},
+                {"role": "assistant", "content": "Understood."},
+            ]
+            for k in range(32):
+                msgs.append({"role": "user", "content": f"Step {k}"})
+                msgs.append({"role": "assistant", "content": "B" * 4000})
+            msgs.append({"role": "user", "content": "نفذ PASS 6 دلوقتي"})
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_p4_tel", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "ok"}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={"model": "claude-fable-5-2", "stream": False, "messages": msgs},
+                )
+            self.assertEqual(r.status_code, 200)
+            reinj = [inc for inc in tel.summary()["recent_incidents"] if inc.get("kind") == "plan_store_reinject"]
+            self.assertEqual(len(reinj), 1)
+            self.assertTrue(reinj[0]["plan_id"])
+            self.assertTrue(reinj[0]["mode"])
+            self.assertGreater(int(reinj[0]["injected_chars"]), 0)
+            self.assertGreater(int(reinj[0]["compacted_turns"]), 0)
+            self.assertNotIn("ACTIVE_PASS6_MARKER", json.dumps(reinj, ensure_ascii=False))
+            self.assertIsNone(tel._load_totals().get("last_error"))
+
+    def test_phase4_pinned_goal_never_pins_background_result_or_system_update(self) -> None:
+        from infinall_runtime.prompting import prepare_infinall_turns_with_meta
+
+        msgs = [
+            {"role": "user", "content": "GENUINE_USER_GOAL: Fix the bridge context pinning."},
+            {"role": "assistant", "content": "Checking.", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Y" * 26000},
+            {"role": "user", "content": '<background-result kind="shell" id="sh_25cf145ed001">LONG_SHELL_OUTPUT</background-result>'},
+            {"role": "user", "content": "<system-update>Internal update notice</system-update>"},
+            {"role": "assistant", "content": "Next.", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c2", "name": "read", "content": "Z" * 2000},
+        ]
+        _hist, last_p, _meta = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=True,
+            max_history_chars=60000,
+            keep_recent=4,
+            strip_tags=["mcp_instructions", "system-update", "background-result"],
+            plan_aware=True,
+        )
+        self.assertIn("<ACTIVE_USER_GOAL_PINNED>", last_p)
+        pinned_block = last_p.split("<ACTIVE_USER_GOAL_PINNED>", 1)[1].split("</ACTIVE_USER_GOAL_PINNED>", 1)[0]
+        self.assertIn("GENUINE_USER_GOAL", pinned_block)
+        self.assertNotIn("background-result", pinned_block)
+        self.assertNotIn("sh_25cf145ed001", pinned_block)
+        self.assertNotIn("system-update", pinned_block)
+
+    def test_phase4_multiple_heading_docs_in_conversation_do_not_churn_revision_per_turn(self) -> None:
+        from fastapi.testclient import TestClient
+        from infinall_runtime.plan_store import derive_session_keys, load_active_plan
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path, mgr, tel, store, eng = _make_isolated_env(Path(td), accounts=[])
+            ext_plans = Path(td) / "ext_plans"
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            raw["plan_store"] = {
+                "enabled": True,
+                "auto_reinject": True,
+                "dir": str(ext_plans),
+                "max_revisions": 10,
+                "retention_days": 30,
+            }
+            cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+            mgr._mtime = -1.0
+            mgr.get()
+
+            app = bridge.create_app(mgr, store, tel, eng)
+            tc = TestClient(app)
+            plan_main = PlanProtectionPhase12Tests._build_11_pass_plan(body_repeat=3)
+            other_plan = "## STEP 1\n- [ ] Check A\n- [ ] Check B\n- [ ] Check C\n## STEP 2\nMust verify.\n## GATE 1\nStop if error."
+
+            def _fake_stream(**_kw):
+                yield {"type": "run_started", "run_id": "r_rev", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "OK."}
+                yield {"type": "run_end", "status": "completed"}
+
+            msgs = [
+                {"role": "user", "content": plan_main},
+                {"role": "assistant", "content": "Got main."},
+                {"role": "user", "content": other_plan},
+                {"role": "assistant", "content": "Got secondary."},
+                {"role": "user", "content": "Continue"},
+            ]
+            for _ in range(3):
+                with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                    r = tc.post("/v1/chat/completions", json={"model": "claude-fable-5-2", "stream": False, "session_id": "ses_rev_stable", "messages": msgs})
+                self.assertEqual(r.status_code, 200)
+
+            snap = load_active_plan(ext_plans, derive_session_keys(explicit_session_id="ses_rev_stable"))
+            self.assertIsNotNone(snap)
+            self.assertEqual(snap["revision"], 1)
+
+    def test_phase4_pasted_blueprint_prose_without_pass_or_checklists_not_classified_as_plan(self) -> None:
+        from infinall_runtime.prompting import detect_structured_plan
+
+        pasted_doc = (
+            "## القرار المعماري\nهذا المستند يشرح التصميم العام والوضع الحالي للنظام.\n"
+            "## البوابة الأولى\nكلمة BLOCKED تعني التوقف الآمن.\n"
+            "## التخزين\nmust keep files outside workspace and never leak tokens.\n"
+            "## الاختبارات\nيجب التحقق من كل الحالات."
+        )
+        self.assertFalse(detect_structured_plan(pasted_doc)["is_plan"])
+
+    def test_explicit_pg_zero_report_with_numbered_prose_is_not_a_plan_but_checkbox_plan_is(self) -> None:
+        from infinall_runtime.prompting import detect_structured_plan
+
+        report_doc = (
+            "## ملخص الوضع الحالي\nهذا تقرير يشرح ما تم وما تبقى في النظام بالتفصيل.\n"
+            "## النتائج\nيجب مراجعة الأرقام التالية بعناية قبل أي قرار نهائي لاحقاً.\n"
+            "## الخطوات المقترحة\n"
+            "1. راجع الوحدة الأولى وافهم سلوكها الحالي.\n"
+            "2. اقرأ السجلات المرتبطة بها.\n"
+            "3. دوّن الملاحظات في مستند منفصل.\n"
+            "4. شارك الملخص مع الفريق.\n"
+            "5. انتظر الموافقة قبل التنفيذ.\n"
+            "## قيود\nممنوع تعديل أي شيء، ويجب الالتزام بالنطاق المحدد.\n"
+        ) * 2
+        self.assertFalse(detect_structured_plan(report_doc)["is_plan"])
+
+        checkbox_plan = (
+            "## التحضير\nراجع البيئة قبل البدء.\n"
+            "## التنفيذ\nنفّذ الخطوات التالية بالترتيب.\n"
+            "## التحقق\nتأكد من النتائج النهائية.\n"
+            "- [ ] جهّز نسخة احتياطية قبل أي تعديل.\n"
+            "- [ ] شغّل الاختبارات وتأكد من نجاحها.\n"
+            "- [ ] يجب عدم المتابعة قبل مرور كل الاختبارات.\n"
+        )
+        self.assertTrue(detect_structured_plan(checkbox_plan)["is_plan"])
+
+    def test_phase4_parse_structured_plan_reads_active_completed_status_from_title_only(self) -> None:
+        from infinall_runtime.prompting import parse_structured_plan
+
+        doc = (
+            "## SEC_6\n"
+            "تتبع الـ PASS الحالي يكون من العنوان فقط، حتى لو ذُكرت كلمة completed في الشرح.\n"
+            "## PASS 7 ▶\n"
+            "Now executing PASS 7."
+        )
+        parsed = parse_structured_plan(doc)
+        self.assertEqual(parsed["sections"][0]["status"], "pending")
+        self.assertEqual(parsed["sections"][1]["status"], "active")
+
+    def test_phase4_background_result_with_leading_prose_still_not_pinned(self) -> None:
+        from infinall_runtime.prompting import is_synthetic_user_message, prepare_infinall_turns_with_meta
+
+        leading_synth = 'Task note:\n<background-result kind="shell" id="sh_lead_99">BIG_OUTPUT</background-result>'
+        self.assertTrue(is_synthetic_user_message(leading_synth))
+
+        msgs = [
+            {"role": "user", "content": "GENUINE_MAIN_GOAL: Implement Phase 4 cleanly."},
+            {"role": "assistant", "content": "Working.", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "read", "content": "Y" * 26000},
+            {"role": "user", "content": leading_synth},
+            {"role": "assistant", "content": "Next.", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c2", "name": "read", "content": "Z" * 2000},
+        ]
+        _hist, last_p, _meta = prepare_infinall_turns_with_meta(
+            msgs,
+            has_tools=True,
+            max_history_chars=60000,
+            keep_recent=4,
+            strip_tags=["mcp_instructions", "system-update", "background-result"],
+            plan_aware=True,
+        )
+        pinned_block = last_p.split("<ACTIVE_USER_GOAL_PINNED>", 1)[1].split("</ACTIVE_USER_GOAL_PINNED>", 1)[0]
+        self.assertIn("GENUINE_MAIN_GOAL", pinned_block)
+        self.assertNotIn("sh_lead_99", pinned_block)
+
+    def test_phase4_long_human_message_with_trailing_background_result_still_counts_human(self) -> None:
+        from infinall_runtime.prompting import is_synthetic_user_message
+
+        long_human_plus_bg = (
+            "بص يا صديقي دي تعليمات مهمة جداً ومفصلة لتعديل المسار الرئيسي وضبط كل الاختبارات قبل الرفع النهائي.\n"
+            '<background-result kind="shell" id="sh_trail_1">ok</background-result>'
+        )
+        self.assertFalse(is_synthetic_user_message(long_human_plus_bg))
+
+
+class ContextGuardFailClosedPhase4Tests(unittest.TestCase):
+    """Phase 4 enforcement: over-ceiling requests stop locally with HTTP 200 and zero upstream calls."""
+
+    @staticmethod
+    def _env_with_fail_closed(td: Path, *, fail_closed: bool = True):
+        cfg_path, mgr, tel, store, eng = _make_isolated_env(td, accounts=[])
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw["context_guard"] = {
+            "enabled": True,
+            "shadow_mode": True,
+            "fail_closed": bool(fail_closed),
+            "warning_ratio": 0.85,
+            "safety_reserve_chars": 12000,
+            "protocol_overhead_chars": 2000,
+            "chars_per_token_safe": 2.4,
+            "hard_ceiling_chars": 420000,
+            "per_model_safe_ceiling_chars": {"claude-fable-5-2": 180000},
+        }
+        raw["plan_store"] = {"enabled": False, "auto_reinject": False}
+        raw["compaction"]["max_history_chars_standard"] = 400000
+        raw["compaction"]["max_history_chars_compact"] = 400000
+        raw["compaction"]["truncate_threshold_chars"] = 400000
+        cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+        mgr._mtime = -1.0
+        mgr.get()
+        return cfg_path, mgr, tel, store, eng
+
+    def test_phase4_fail_closed_blocks_over_ceiling_non_stream_with_http200_stop_and_zero_upstream(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = self._env_with_fail_closed(Path(td))
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+            upstream_calls = 0
+
+            def _fake_stream(**_kw):
+                nonlocal upstream_calls
+                upstream_calls += 1
+                yield {"type": "run_started", "run_id": "r_block", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "SHOULD_NEVER_REACH_UPSTREAM"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "messages": [{"role": "user", "content": "X" * 200000}],
+                    },
+                )
+
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertEqual(body["choices"][0]["finish_reason"], "stop")
+            self.assertEqual(body["choices"][0]["message"]["role"], "assistant")
+            self.assertIn("BLOCKED", body["choices"][0]["message"]["content"])
+            self.assertNotIn("SHOULD_NEVER_REACH_UPSTREAM", json.dumps(body, ensure_ascii=False))
+            self.assertEqual(upstream_calls, 0)
+
+            blocks = [i for i in tel.summary()["recent_incidents"] if i.get("kind") == "context_guard_blocked"]
+            self.assertEqual(len(blocks), 1)
+            self.assertEqual(blocks[0]["state"], "BLOCKED")
+            self.assertEqual(blocks[0]["upstream_calls"], 0)
+
+    def test_phase4_fail_closed_stream_emits_valid_sse_with_stop_and_done_and_zero_upstream(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = self._env_with_fail_closed(Path(td))
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+            upstream_calls = 0
+
+            def _fake_stream(**_kw):
+                nonlocal upstream_calls
+                upstream_calls += 1
+                yield {"type": "run_started", "run_id": "r_block_sse", "account_email": "a@b.com"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": True,
+                        "messages": [{"role": "user", "content": "Y" * 200000}],
+                    },
+                )
+
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(upstream_calls, 0)
+            self.assertIn("data: [DONE]", r.text)
+            self.assertIn('"finish_reason": "stop"', r.text)
+            self.assertNotIn("infinall_terminal_error", r.text)
+
+            chunks = [
+                json.loads(ln[len("data: "):])
+                for ln in r.text.splitlines()
+                if ln.startswith("data: ") and not ln.endswith("[DONE]")
+            ]
+            self.assertTrue(chunks)
+            self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+
+    def test_phase4_healthy_50k_request_passes_through_to_upstream_without_blocking(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = self._env_with_fail_closed(Path(td))
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+            upstream_calls = 0
+
+            def _fake_stream(**_kw):
+                nonlocal upstream_calls
+                upstream_calls += 1
+                yield {"type": "run_started", "run_id": "r_ok50k", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Healthy 50K answer."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "messages": [{"role": "user", "content": "Z" * 50000}],
+                    },
+                )
+
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["choices"][0]["message"]["content"], "Healthy 50K answer.")
+            self.assertEqual(upstream_calls, 1)
+            blocks = [i for i in tel.summary()["recent_incidents"] if i.get("kind") == "context_guard_blocked"]
+            self.assertEqual(blocks, [])
+
+    def test_phase4_fail_closed_disabled_keeps_legacy_passthrough_behavior(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = self._env_with_fail_closed(Path(td), fail_closed=False)
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+            upstream_calls = 0
+
+            def _fake_stream(**_kw):
+                nonlocal upstream_calls
+                upstream_calls += 1
+                yield {"type": "run_started", "run_id": "r_legacy", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Legacy passthrough."}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "messages": [{"role": "user", "content": "Q" * 200000}],
+                    },
+                )
+
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(upstream_calls, 1)
+            blocks = [i for i in tel.summary()["recent_incidents"] if i.get("kind") == "context_guard_blocked"]
+            self.assertEqual(blocks, [])
+
+    def test_phase4_guard_incidents_do_not_raise_real_failure_counters(self) -> None:
+        from infinall_runtime.telemetry import _NON_FAILURE_INCIDENT_KINDS
+
+        self.assertIn("context_guard_blocked", _NON_FAILURE_INCIDENT_KINDS)
+        self.assertIn("context_guard_enforce_error", _NON_FAILURE_INCIDENT_KINDS)
+
+        with tempfile.TemporaryDirectory() as td:
+            _, _, tel, _, _ = _make_isolated_env(Path(td), accounts=[])
+            tel.record_incident({
+                "kind": "context_guard_blocked",
+                "req_id": "r_counter",
+                "model": "claude-fable-5-2",
+                "message": "local guard pause",
+            })
+            tel.record_incident({
+                "kind": "context_guard_enforce_error",
+                "req_id": "r_counter2",
+                "model": "claude-fable-5-2",
+                "message": "guard internal error",
+            })
+            summary = tel.summary()
+            self.assertIsNone(summary.get("last_error"))
+            self.assertEqual(int(summary.get("requests_failed") or 0), 0)
+
+
+class PoolPrewarmAndResilienceTests(unittest.TestCase):
+    @staticmethod
+    def _make_fake_jwt(exp_epoch: int) -> str:
+        import base64
+
+        hdr = base64.urlsafe_b64encode(b'{"alg":"RS256","typ":"JWT"}').rstrip(b"=").decode("ascii")
+        pay = base64.urlsafe_b64encode(json.dumps({"sub": "u1", "exp": int(exp_epoch)}).encode("utf-8")).rstrip(b"=").decode("ascii")
+        return f"{hdr}.{pay}.sig"
+
+    def test_504_then_401_marks_auth_lost_after_transient_preserving_cookies(self) -> None:
+        from infinall_runtime import AuthExpiredError, InfinallError
+
+        now_ts = int(time.time())
+        with tempfile.TemporaryDirectory() as td:
+            accs = [{
+                "email": "s2test@kjh.mailings.live",
+                "active": True,
+                "status": "active",
+                "access_token": self._make_fake_jwt(now_ts + 20),
+                "refresh_token": "rt_orig_cookie",
+                "expires_at": now_ts + 20,
+                "device_id": "dev-1",
+                "total_credits": 1000,
+            }]
+            _, _, tel, store, _ = _make_isolated_env(Path(td), accounts=accs)
+
+            with patch("infinall_runtime.accounts.auth_refresh", side_effect=InfinallError("POST /auth/refresh failed (504)")):
+                with self.assertRaises(InfinallError):
+                    store.refresh_account_token("s2test@kjh.mailings.live")
+
+            with patch("infinall_runtime.accounts.auth_refresh", side_effect=AuthExpiredError("Refresh rejected (HTTP 401): REFRESH_TOKEN_REVOKED", status_code=401)):
+                with self.assertRaises(AuthExpiredError):
+                    store.refresh_account_token("s2test@kjh.mailings.live")
+
+            saved = store.load_accounts()
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["email"], "s2test@kjh.mailings.live")
+            self.assertEqual(saved[0]["refresh_token"], "rt_orig_cookie")
+            self.assertEqual(saved[0]["status"], "auth_lost_after_transient")
+            self.assertFalse(saved[0]["active"])
+            self.assertEqual(store.stats()["revoked"], 1)
+            kinds = [i.get("kind") for i in tel.summary()["recent_incidents"]]
+            self.assertIn("transient_refresh_error", kinds)
+            self.assertIn("auth_lost_after_transient", kinds)
+
+    def test_504_with_valid_access_token_continues_and_sets_short_cooldown(self) -> None:
+        from infinall_runtime import InfinallError
+
+        now_ts = int(time.time())
+        with tempfile.TemporaryDirectory() as td:
+            # Token has 45s left (< 60s buffer, but > 10s valid)
+            accs = [{
+                "email": "keepalive@rc.mailings.live",
+                "active": True,
+                "status": "active",
+                "access_token": self._make_fake_jwt(now_ts + 45),
+                "refresh_token": "rt_keep",
+                "expires_at": now_ts + 45,
+                "device_id": "dev-2",
+            }]
+            _, _, _, store, _ = _make_isolated_env(Path(td), accounts=accs)
+            with patch("infinall_runtime.accounts.auth_refresh", side_effect=InfinallError("HTTP 504 Gateway Time-out")):
+                res = store.ensure_valid_token(store.load_accounts()[0])
+
+            self.assertEqual(res["email"], "keepalive@rc.mailings.live")
+            diag = store.pool_diagnostics()
+            self.assertEqual(diag["active"], 1)
+            self.assertEqual(diag["cooldown"], 1)
+            cd_rem = diag["accounts"][0]["cooldown_remaining_sec"]
+            self.assertGreater(cd_rem, 15.0)
+            self.assertLessEqual(cd_rem, 31.0)
+
+    def test_escalating_cooldown_doubles_up_to_cap_respects_server_floor_and_resets_on_success(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, _, store, _ = _make_isolated_env(Path(td), accounts=[])
+            em = "esc@rc.mailings.live"
+            d1 = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 #1")
+            d2 = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 #2")
+            d3 = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 #3")
+            d4 = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 #4")
+            d5 = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 #5")
+            self.assertEqual([d1, d2, d3, d4, d5], [12, 24, 48, 96, 120])
+
+            # Explicit server floor > cooldown_max_sec (120) must be respected
+            d_srv = store.set_cooldown(em, 150, jitter_sec=0.0, reason="429 server hint")
+            self.assertGreaterEqual(d_srv, 150)
+
+            # Reset after success restores base duration
+            store.reset_rate_limit_strikes(em)
+            d_after = store.set_cooldown(em, 12, jitter_sec=0.0, reason="429 fresh")
+            self.assertEqual(d_after, 12)
+
+    def test_busy_first_selection_fast_path_zero_http_and_prewarm_limits(self) -> None:
+        now_ts = int(time.time())
+        with tempfile.TemporaryDirectory() as td:
+            accs = [
+                {
+                    "email": "a1@rc.mailings.live",
+                    "active": True,
+                    "status": "active",
+                    "access_token": self._make_fake_jwt(now_ts + 850),
+                    "refresh_token": "rt1",
+                    "expires_at": now_ts + 850,
+                    "last_used_at": float(now_ts - 100),
+                },
+                {
+                    "email": "a2@rc.mailings.live",
+                    "active": True,
+                    "status": "active",
+                    "access_token": self._make_fake_jwt(now_ts + 850),
+                    "refresh_token": "rt2",
+                    "expires_at": now_ts + 850,
+                    "last_used_at": float(now_ts - 50),
+                },
+                {
+                    "email": "a3_stale@rc.mailings.live",
+                    "active": True,
+                    "status": "active",
+                    "access_token": self._make_fake_jwt(now_ts + 120),
+                    "refresh_token": "rt3",
+                    "expires_at": now_ts + 120,
+                    "last_used_at": float(now_ts - 10),
+                },
+            ]
+            _, mgr, _, store, _ = _make_isolated_env(Path(td), accounts=accs)
+            with patch("infinall_runtime.accounts.auth_refresh", side_effect=AssertionError("Must not call HTTP on fast path")):
+                picked1 = store.select_account()
+                self.assertEqual(picked1["email"], "a1@rc.mailings.live")
+                store.mark_account_busy("a1@rc.mailings.live")
+                picked2 = store.select_account()
+                self.assertEqual(picked2["email"], "a2@rc.mailings.live")
+                store.release_account_busy("a1@rc.mailings.live")
+
+            # prewarm_once refreshes at most refresh_per_cycle=1 and skips busy accounts
+            store.mark_account_busy("a3_stale@rc.mailings.live")
+            with patch("infinall_runtime.accounts.auth_refresh") as m_ref:
+                res_busy = store.prewarm_once()
+                self.assertEqual(res_busy["refreshed"], 0)
+                m_ref.assert_not_called()
+            store.release_account_busy("a3_stale@rc.mailings.live")
+
+            with patch(
+                "infinall_runtime.accounts.auth_refresh",
+                return_value={
+                    "access_token": self._make_fake_jwt(now_ts + 900),
+                    "refresh_token": "rt3_new",
+                    "expires_at": now_ts + 900,
+                    "device_id": "d3",
+                },
+            ) as m_ref:
+                res_ok = store.prewarm_once()
+                self.assertEqual(res_ok["refreshed"], 1)
+                self.assertEqual(m_ref.call_count, 1)
+
+
+class LocalToolJsonRepairAnd429Tests(unittest.TestCase):
+    _TOOLS = [
+        {
+            "type": "function",
+            "function": {
+                "name": "write",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "filePath": {"type": "string"},
+                        "content": {"type": "string"},
+                    },
+                    "required": ["filePath", "content"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"filePath": {"type": "string"}},
+                    "required": ["filePath"],
+                },
+            },
+        },
+    ]
+
+    def test_malformed_tool_call_fixtures_fail_strict_parser_and_repair_locally(self) -> None:
+        from infinall_runtime.toolcall import parse_emulated_tools, repair_tool_json_locally
+
+        fixtures = [
+            'Checking\n```tool_call\n{"name":"read","arguments":{"filePath":"D:\\\\SMS\\\\a.py"}}}\n```',
+            'Checking\n```tool_call\n{"name":"read","arguments":{"filePath":"D:\\\\SMS\\\\b.py",},}}\n```',
+            'Writing\n```tool_call\n{"name":"write","arguments":{"filePath":"D:\\\\SMS\\\\c.py","content":"if a < b && c > d:\n    print(\\"ok\\")"}}}\n```',
+        ]
+        for raw in fixtures:
+            _, strict_tcs = parse_emulated_tools(raw, self._TOOLS)
+            self.assertEqual(strict_tcs, [], msg=f"Expected strict parser to reject fixture: {raw}")
+            _, repaired_tcs = repair_tool_json_locally(raw, self._TOOLS)
+            self.assertEqual(len(repaired_tcs), 1, msg=f"Expected local repair to fix fixture: {raw}")
+            self.assertIn(repaired_tcs[0]["function"]["name"], ("read", "write"))
+            parsed_args = json.loads(repaired_tcs[0]["function"]["arguments"])
+            if repaired_tcs[0]["function"]["name"] == "write":
+                self.assertIn("< b && c >", parsed_args["content"])
+
+    def test_truncated_unknown_or_missing_required_tool_json_rejected_by_local_repair(self) -> None:
+        from infinall_runtime.toolcall import repair_tool_json_locally
+
+        bad_cases = [
+            'Truncated\n```tool_call\n{"name":"write","arguments":{"filePath":"a.py"}}',
+            'Missing closer\n```tool_call\n{"name":"write","arguments":{"filePath":"a.py","content":"hi"\n```',
+            'Unknown\n```tool_call\n{"name":"evil_tool","arguments":{"filePath":"a.py"}}}\n```',
+            'Bad args type\n```tool_call\n{"name":"read","arguments":["a.py"]}}\n```',
+            'Missing required\n```tool_call\n{"name":"write","arguments":{"filePath":"a.py"}}}\n```',
+        ]
+        for raw in bad_cases:
+            _, tcs = repair_tool_json_locally(raw, self._TOOLS)
+            self.assertEqual(tcs, [], msg=f"Must reject invalid/truncated case: {raw}")
+
+    def test_bridge_local_repair_avoids_upstream_call_and_429_retry_on_upstream_repair(self) -> None:
+        from fastapi.testclient import TestClient
+        from infinall_runtime import RateLimitError
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = _make_isolated_env(Path(td))
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+
+            # 1) Extra brace repairs locally with 1 upstream call (0 repair upstream calls)
+            calls_local = 0
+
+            def _fake_local(**_kw):
+                nonlocal calls_local
+                calls_local += 1
+                yield {"type": "run_started", "run_id": "r_loc", "account_email": "a@b.com"}
+                yield {"type": "text", "text": '```tool_call\n{"name":"read","arguments":{"filePath":"x.py"}}}\n```'}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_local):
+                r1 = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-opus-5-5",
+                        "stream": False,
+                        "tools": self._TOOLS,
+                        "messages": [{"role": "user", "content": "read x.py"}],
+                    },
+                )
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(calls_local, 1)
+            msg1 = r1.json()["choices"][0]["message"]
+            self.assertEqual(len(msg1.get("tool_calls") or []), 1)
+            self.assertEqual(msg1["tool_calls"][0]["function"]["name"], "read")
+            kinds1 = [i.get("kind") for i in tel.summary()["recent_incidents"]]
+            self.assertIn("tool_parse_repaired_local", kinds1)
+            self.assertEqual(int(tel.summary().get("requests_failed") or 0), 0)
+
+            # 2) Unfixable JSON hits _run_repair_sync -> 429 once -> sleeps & succeeds on 2nd repair try
+            repair_calls = 0
+
+            def _fake_429_then_ok(**kw):
+                nonlocal repair_calls
+                if "failed JSON parsing" in str(kw.get("message") or ""):
+                    repair_calls += 1
+                    if repair_calls == 1:
+                        raise RateLimitError("429 rate limited", retry_after_sec=0.01)
+                    yield {"type": "text", "text": '```tool_call\n{"name":"read","arguments":{"filePath":"y.py"}}\n```'}
+                    yield {"type": "run_end", "status": "completed"}
+                    return
+                yield {"type": "run_started", "run_id": "r_rep", "account_email": "a@b.com"}
+                yield {"type": "text", "text": '```tool_call\n{"name":"read","arguments": BROKEN_JSON}\n```'}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_429_then_ok):
+                r2 = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-opus-5-5",
+                        "stream": False,
+                        "tools": self._TOOLS,
+                        "messages": [{"role": "user", "content": "read y.py"}],
+                    },
+                )
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(repair_calls, 2)
+            msg2 = r2.json()["choices"][0]["message"]
+            self.assertEqual(msg2["tool_calls"][0]["function"]["name"], "read")
+
+            # 3) Double 429 on repair falls back cleanly to BRIDGE_TOOL_PARSE_ERROR
+            def _fake_double_429(**kw):
+                if "failed JSON parsing" in str(kw.get("message") or ""):
+                    raise RateLimitError("429 rate limited", retry_after_sec=0.01)
+                yield {"type": "run_started", "run_id": "r_rep2", "account_email": "a@b.com"}
+                yield {"type": "text", "text": '```tool_call\n{"name":"read","arguments": STILL_BROKEN}\n```'}
+                yield {"type": "run_end", "status": "completed"}
+
+            with patch.object(eng, "chat_stream", side_effect=_fake_double_429):
+                r3 = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-opus-5-5",
+                        "stream": False,
+                        "tools": self._TOOLS,
+                        "messages": [{"role": "user", "content": "read z.py"}],
+                    },
+                )
+            self.assertEqual(r3.status_code, 200)
+            self.assertIn("[BRIDGE_TOOL_PARSE_ERROR]", r3.json()["choices"][0]["message"].get("content") or "")
+
+
+class ReadLoopAndLedgerIndexTests(unittest.TestCase):
+    def test_compacted_ledger_builds_inspected_files_index_and_keeps_latest_30(self) -> None:
+        from infinall_runtime.prompting import build_compacted_middle_ledger, prepare_infinall_turns_with_meta
+
+        omitted: List[Dict[str, Any]] = []
+        for idx in range(45):
+            fpath = f"mod_{idx}.py" if idx != 44 else "mod_latest_44.py"
+            omitted.append({
+                "role": "assistant",
+                "content": f'```tool_call\n{{"name":"read","arguments":{{"filePath":"{fpath}","offset":1,"limit":80}}}}\n```',
+            })
+            omitted.append({
+                "role": "user",
+                "content": f'[Tool Output (read/c_{idx})]:\n<path>{fpath}</path>\nShowing lines 1-80\ndef fn_{idx}(): pass',
+            })
+
+        ledger = build_compacted_middle_ledger(omitted, max_chars=5200)
+        self.assertIn("Already inspected files/queries", ledger)
+        self.assertIn("mod_latest_44.py", ledger)
+
+        # Verify extra_omitted evicted by tail budget still updates ledger
+        conv = [
+            {"role": "user", "content": "Fix bug across modules"},
+            {"role": "assistant", "content": "Starting."},
+        ]
+        for j in range(10):
+            conv.append({"role": "assistant", "content": f'```tool_call\n{{"name":"read","arguments":{{"filePath":"evict_{j}.py"}}}}\n```'})
+            conv.append({"role": "user", "content": f'[Tool Output (read/e_{j})]:\n' + ("X" * 1800)})
+        hist, _, meta = prepare_infinall_turns_with_meta(
+            conv,
+            has_tools=True,
+            max_history_chars=5500,
+            keep_recent=2,
+            strip_tags=[],
+            keep_recent_full_tools=2,
+            preserve_recent_tool_chars=2000,
+        )
+        self.assertTrue(meta["middle_ledger_injected"])
+        joined = "\n".join(m["content"] for m in hist)
+        self.assertIn("<COMPACTED_CONTEXT_LEDGER>", joined)
+        self.assertIn("evict_0.py", joined)
+
+    def test_detect_read_loop_catches_duplicates_and_long_streaks_and_resets_on_edit(self) -> None:
+        from infinall_runtime.prompting import detect_read_loop
+
+        # 1) Duplicate identical read
+        msgs_dup = [
+            {"role": "user", "content": "Inspect target.py and fix it"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read", "arguments": '{"filePath":"target.py","offset":10,"limit":50}'}}]},
+            {"role": "tool", "content": "lines 10-60"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read", "arguments": '{"filePath":"target.py","offset":10,"limit":50}'}}]},
+            {"role": "tool", "content": "lines 10-60"},
+        ]
+        hit_dup = detect_read_loop(msgs_dup, max_consecutive_reads=8, duplicate_threshold=2)
+        self.assertIsNotNone(hit_dup)
+        self.assertIn("read:target.py:10+50", hit_dup["duplicate_targets"])
+        self.assertIn("<READ_LOOP_GUARD>", hit_dup["nudge"])
+
+        # 2) Edit resets both streak and duplicate counters
+        msgs_reset = list(msgs_dup) + [
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "edit", "arguments": '{"filePath":"target.py"}'}}]},
+            {"role": "tool", "content": "edited"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read", "arguments": '{"filePath":"target.py","offset":10,"limit":50}'}}]},
+            {"role": "tool", "content": "lines 10-60"},
+        ]
+        self.assertIsNone(detect_read_loop(msgs_reset, max_consecutive_reads=8, duplicate_threshold=2))
+
+        # 3) Long consecutive read-only streak
+        msgs_streak = [{"role": "user", "content": "Check repo"}]
+        for k in range(8):
+            msgs_streak.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "read", "arguments": json.dumps({"filePath": f"f{k}.py"})}}]})
+            msgs_streak.append({"role": "tool", "content": f"body {k}"})
+        hit_streak = detect_read_loop(msgs_streak, max_consecutive_reads=8, duplicate_threshold=2)
+        self.assertIsNotNone(hit_streak)
+        self.assertEqual(hit_streak["consecutive_read_turns"], 8)
+
+    def test_bridge_injects_read_loop_guard_nudge_and_system_prompt_has_batch_rule(self) -> None:
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as td:
+            _, mgr, tel, store, eng = _make_isolated_env(Path(td))
+            tc = TestClient(bridge.create_app(mgr, store, tel, eng))
+            seen_msg = ""
+            seen_sys = ""
+
+            def _fake_stream(**kw):
+                nonlocal seen_msg, seen_sys
+                seen_msg = str(kw.get("message") or "")
+                seen_sys = str(kw.get("system_prompt") or "")
+                yield {"type": "run_started", "run_id": "r_rl", "account_email": "a@b.com"}
+                yield {"type": "text", "text": "Proceeding to edit now."}
+                yield {"type": "run_end", "status": "completed"}
+
+            tools = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object", "properties": {"filePath": {"type": "string"}}}}}]
+            with patch.object(eng, "chat_stream", side_effect=_fake_stream):
+                r = tc.post(
+                    "/v1/chat/completions",
+                    json={
+                        "model": "claude-fable-5-2",
+                        "stream": False,
+                        "tools": tools,
+                        "messages": [
+                            {"role": "user", "content": "Inspect app.py and edit it"},
+                            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read", "arguments": '{"filePath":"app.py"}'}}]},
+                            {"role": "tool", "tool_call_id": "c1", "content": "code1"},
+                            {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read", "arguments": '{"filePath":"app.py"}'}}]},
+                            {"role": "tool", "tool_call_id": "c2", "content": "code1"},
+                        ],
+                    },
+                )
+
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("<READ_LOOP_GUARD>", seen_msg)
+            self.assertIn("AVOID SMALL-SLICE LOOPS", seen_sys)
+            kinds = [i.get("kind") for i in tel.summary()["recent_incidents"]]
+            self.assertIn("read_loop_nudge", kinds)
+            self.assertEqual(int(tel.summary().get("requests_failed") or 0), 0)
 
 
 if __name__ == "__main__":

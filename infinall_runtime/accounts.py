@@ -52,6 +52,43 @@ class AccountStore:
         self._lru_last_flush: float = 0.0
         self._refresh_pace_lock = threading.Lock()
         self._last_refresh_http_at: float = 0.0
+        self._inflight: Dict[str, int] = {}
+        self._rl_strikes: Dict[str, Tuple[int, float]] = {}
+        self._transient_refresh_at: Dict[str, float] = {}
+
+    def mark_account_busy(self, email: str) -> None:
+        em_l = str(email or "").strip().lower()
+        if not em_l:
+            return
+        with self._mem_lock:
+            self._inflight[em_l] = max(0, int(self._inflight.get(em_l, 0))) + 1
+
+    def release_account_busy(self, email: str) -> None:
+        em_l = str(email or "").strip().lower()
+        if not em_l:
+            return
+        with self._mem_lock:
+            cur = max(0, int(self._inflight.get(em_l, 0))) - 1
+            if cur > 0:
+                self._inflight[em_l] = cur
+            else:
+                self._inflight.pop(em_l, None)
+
+    def active_in_flight(self) -> Dict[str, int]:
+        with self._mem_lock:
+            return dict(self._inflight)
+
+    def reset_rate_limit_strikes(self, email: str) -> None:
+        em_l = str(email or "").strip().lower()
+        if not em_l:
+            return
+        with self._mem_lock:
+            self._rl_strikes.pop(em_l, None)
+
+    @staticmethod
+    def _is_revoked_status(status: str) -> bool:
+        st = str(status or "").strip().lower()
+        return st.startswith("auth_revoked") or st == "auth_lost_after_transient" or "missing_refresh" in st
 
     def _read_accounts_uncached(self) -> List[Dict[str, Any]]:
         data = load_json_safe(self.accounts_file, [])
@@ -177,14 +214,31 @@ class AccountStore:
         *,
         jitter_sec: float = 0.0,
         reason: str = "",
+        escalate: bool = True,
     ) -> int:
         cfg = self.cfg_mgr.get()
         fallback = int(cfg.retry.get("headerless_rate_limit_cooldown_sec", cfg.retry["default_rate_limit_cooldown_sec"]))
         min_rl = max(1, int(cfg.retry.get("min_rate_limit_sec", 1)))
         base_dur = max(min_rl, int(seconds if seconds is not None else fallback))
+        server_floor = max(min_rl, int(seconds)) if (seconds is not None and int(seconds) > 0) else min_rl
         extra_j = random.uniform(0.0, float(jitter_sec)) if jitter_sec and float(jitter_sec) > 0 else 0.0
         dur = max(min_rl, int(round(base_dur + extra_j)))
         em_l = email.strip().lower()
+        pw = cfg.pool_prewarm
+        esc_window = max(0.0, float(pw.get("cooldown_escalation_window_sec", 0.0) or 0.0))
+        max_cd = float(pw.get("cooldown_max_sec", 0.0) or 0.0)
+        now_esc = time.time()
+        if escalate and esc_window > 0:
+            with self._mem_lock:
+                prev_cnt, prev_ts = self._rl_strikes.get(em_l, (0, 0.0))
+                strikes = (prev_cnt + 1) if (now_esc - prev_ts) <= esc_window else 1
+                self._rl_strikes[em_l] = (strikes, now_esc)
+            if strikes > 1:
+                dur = int(round(dur * (2 ** min(strikes - 1, 5))))
+        if max_cd > 0:
+            cap_val = max(server_floor, int(round(max_cd)))
+            dur = min(dur, cap_val)
+        dur = max(dur, server_floor)
         with self._filelock_cls(str(self.cooldowns_lock_path)):
             raw = load_json_safe(self.cooldowns_file, {})
             if not isinstance(raw, dict):
@@ -272,13 +326,19 @@ class AccountStore:
                     pop_last_auth_rate_limit()
                     # Burn guard: ONLY 401/403 revokes
                     if exc.status_code in (401, 403):
+                        tr_win = max(0.0, float(cfg.pool_prewarm.get("transient_to_revoked_window_sec", 600.0) or 0.0))
+                        with self._mem_lock:
+                            last_tr = float(self._transient_refresh_at.get(target_em, 0.0) or 0.0)
+                        lost_after_tr = tr_win > 0 and last_tr > 0 and (time.time() - last_tr) <= tr_win
+                        status_val = "auth_lost_after_transient" if lost_after_tr else f"auth_revoked_{exc.status_code}"
+                        inc_kind = "auth_lost_after_transient" if lost_after_tr else "auth_revoked"
                         target["active"] = False
-                        target["status"] = f"auth_revoked_{exc.status_code}"
+                        target["status"] = status_val
                         target["updated_at"] = now_cairo_str(tz)
                         atomic_write_json(self.accounts_file, accounts)
                         if self.telemetry:
                             self.telemetry.record_incident({
-                                "kind": "auth_revoked",
+                                "kind": inc_kind,
                                 "account": mask_email(email),
                                 "status_code": exc.status_code,
                                 "message": str(exc),
@@ -314,6 +374,8 @@ class AccountStore:
                     raise
                 except InfinallError as exc:
                     pop_last_auth_rate_limit()
+                    with self._mem_lock:
+                        self._transient_refresh_at[target_em] = time.time()
                     # Transient error: do NOT revoke or lose token
                     if self.telemetry:
                         self.telemetry.record_incident({
@@ -335,6 +397,7 @@ class AccountStore:
             target["status"] = "active"
             target["updated_at"] = now_cairo_str(tz)
             self._write_accounts_locked(accounts)
+            self.reset_rate_limit_strikes(target_em)
             return dict(target), GuardVerdict(True, "burn_guard", "allow", "token_rotated")
 
     def ensure_valid_token(self, acc: Dict[str, Any], force_refresh: bool = False) -> Dict[str, Any]:
@@ -344,10 +407,25 @@ class AccountStore:
         at = str(acc.get("access_token") or "").strip()
         claims = decode_jwt_payload(at)
         exp = int(acc.get("expires_at") or claims.get("exp") or 0)
-        if force_refresh or not at or (exp and exp - time.time() < buf):
+        now_ts = time.time()
+        if force_refresh or not at or (exp and exp - now_ts < buf):
             expected_rt = None if force_refresh else str(acc.get("refresh_token") or "").strip() or None
-            refreshed, _ = self.refresh_account_token(email, expected_refresh_token=expected_rt)
-            return refreshed
+            try:
+                refreshed, _ = self.refresh_account_token(email, expected_refresh_token=expected_rt)
+                return refreshed
+            except InfinallError as exc:
+                if (
+                    not force_refresh
+                    and not isinstance(exc, (AuthExpiredError, RateLimitError))
+                    and at
+                    and exp
+                    and (exp - time.time()) > 10.0
+                ):
+                    tr_cd = int(cfg.pool_prewarm.get("transient_refresh_cooldown_sec", 30) or 0)
+                    if tr_cd > 0 and email:
+                        self.set_cooldown(email, tr_cd, reason="transient_refresh_keep_valid_token", escalate=False)
+                    return acc
+                raise
         return acc
 
     def touch_last_used(self, email: str) -> None:
@@ -415,18 +493,33 @@ class AccountStore:
         now_ts = time.time()
         with self._mem_lock:
             lru_snap = dict(self._lru_mem)
+            inflight_snap = dict(self._inflight)
 
-        def _sort_key(a: Dict[str, Any]) -> Tuple[int, float]:
-            em_k = str(a.get("email") or "").strip().lower()
+        def _expiry(a: Dict[str, Any]) -> int:
             at = str(a.get("access_token") or "").strip()
-            exp = int(a.get("expires_at") or decode_jwt_payload(at).get("exp") or 0)
-            needs_refresh = 1 if (not at or (exp and exp - now_ts < buf)) else 0
+            return int(a.get("expires_at") or decode_jwt_payload(at).get("exp") or 0)
+
+        def _needs_refresh(a: Dict[str, Any]) -> int:
+            at = str(a.get("access_token") or "").strip()
+            exp = _expiry(a)
+            return 1 if (not at or (exp and exp - now_ts < buf)) else 0
+
+        busy_first = bool(cfg.pool_prewarm.get("busy_first_ordering", True))
+
+        def _sort_key(a: Dict[str, Any]) -> Tuple[int, int, float]:
+            em_k = str(a.get("email") or "").strip().lower()
+            busy = (1 if int(inflight_snap.get(em_k, 0) or 0) > 0 else 0) if busy_first else 0
             lru_val = max(float(a.get("last_used_at") or 0.0), lru_snap.get(em_k, 0.0))
-            return (needs_refresh, lru_val)
+            return (busy, _needs_refresh(a), lru_val)
+
+        batch = sorted(candidates, key=_sort_key)
+        for acc in batch:
+            if _needs_refresh(acc) == 0:
+                self.touch_last_used(str(acc["email"]))
+                return acc
 
         last_err: Optional[Exception] = None
         tried_local: set[str] = set()
-        batch = candidates
         for _pass in range(2):
             if not batch:
                 break
@@ -450,6 +543,54 @@ class AccountStore:
         ):
             raise PoolExhaustedError(f"{self._format_exhaustion_message(diag)} (last={last_err})", pool_summary=diag)
         raise PoolExhaustedError(f"No valid accounts left: {last_err}", pool_summary=diag)
+
+    def prewarm_once(self) -> Dict[str, Any]:
+        cfg = self.cfg_mgr.get()
+        pw = cfg.pool_prewarm
+        if not bool(pw.get("enabled", False)):
+            return {"enabled": False, "refreshed": 0, "reason": "disabled"}
+        refresh_limit = max(0, int(pw.get("refresh_per_cycle", 1) or 0))
+        if refresh_limit <= 0:
+            return {"enabled": True, "refreshed": 0, "reason": "refresh_per_cycle_zero"}
+        ahead = float(pw.get("refresh_ahead_sec", cfg.timeouts.get("token_expiry_buffer_sec", 60)) or 0.0)
+        ready_target = max(0, int(pw.get("ready_target", 0) or 0))
+        cooldowns = self.clear_expired_cooldowns()
+        accounts = self.load_accounts()
+        now_ts = time.time()
+        with self._mem_lock:
+            inflight_snap = dict(self._inflight)
+            lru_snap = dict(self._lru_mem)
+        fresh_ready = 0
+        candidates: List[Dict[str, Any]] = []
+        for acc in accounts:
+            if acc.get("active") is False:
+                continue
+            em_i = str(acc.get("email") or "").strip().lower()
+            if not em_i or em_i in cooldowns:
+                continue
+            at = str(acc.get("access_token") or "").strip()
+            exp = int(acc.get("expires_at") or decode_jwt_payload(at).get("exp") or 0)
+            is_fresh = bool(at and (not exp or exp - now_ts >= ahead))
+            if is_fresh:
+                fresh_ready += 1
+                continue
+            if int(inflight_snap.get(em_i, 0) or 0) > 0:
+                continue
+            candidates.append(acc)
+        if ready_target > 0 and fresh_ready >= ready_target:
+            return {"enabled": True, "refreshed": 0, "fresh_ready": fresh_ready, "reason": "ready_target_met"}
+        needed = max(0, ready_target - fresh_ready) if ready_target > 0 else refresh_limit
+        cycle_cap = min(refresh_limit, needed) if ready_target > 0 else refresh_limit
+        candidates.sort(key=lambda a: max(float(a.get("last_used_at") or 0.0), lru_snap.get(str(a.get("email") or "").strip().lower(), 0.0)))
+        refreshed = 0
+        errors: List[str] = []
+        for acc in candidates[:cycle_cap]:
+            try:
+                self.ensure_valid_token(acc, force_refresh=True)
+                refreshed += 1
+            except (AuthExpiredError, RateLimitError, InfinallError) as exc:
+                errors.append(str(exc)[:160])
+        return {"enabled": True, "refreshed": refreshed, "candidates": len(candidates), "errors": errors[:3]}
 
     @staticmethod
     def _format_exhaustion_message(diag: Dict[str, Any]) -> str:
@@ -499,7 +640,7 @@ class AccountStore:
             is_ready = bool(is_active and cd_rem <= 0.0)
             if is_active:
                 active_cnt += 1
-            elif status.startswith("auth_revoked") or "missing_refresh" in status:
+            elif self._is_revoked_status(status):
                 revoked_cnt += 1
             if is_ready:
                 ready_cnt += 1
@@ -546,11 +687,7 @@ class AccountStore:
         ready = [a for a in active if str(a.get("email") or "").lower() not in cooldowns]
         revoked = [
             a for a in accs
-            if a.get("active") is False
-            and (
-                str(a.get("status") or "").startswith("auth_revoked")
-                or "missing_refresh" in str(a.get("status") or "")
-            )
+            if a.get("active") is False and self._is_revoked_status(str(a.get("status") or ""))
         ]
         rems = [max(0.0, float(v) - now_ts) for v in cooldowns.values() if float(v) > now_ts]
         return {

@@ -475,12 +475,11 @@ def _sanitize_tool_item(
     return fn_name, args_obj
 
 
-def parse_emulated_tools(full_text: str, declared_tools: Optional[list] = None) -> Tuple[str, List[dict]]:
-    if not declared_tools:
-        return full_text.strip(), []
-
+def _build_tool_lookup(declared_tools: Optional[list]) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]]]:
     canonical_map: Dict[str, str] = {}
     schemas: Dict[str, Dict[str, Any]] = {}
+    if not declared_tools:
+        return canonical_map, schemas
     for t in declared_tools:
         if not isinstance(t, dict):
             continue
@@ -490,6 +489,199 @@ def parse_emulated_tools(full_text: str, declared_tools: Optional[list] = None) 
             canonical_map[nm.lower()] = nm
             if isinstance(fn.get("parameters"), dict):
                 schemas[nm] = fn["parameters"]
+    return canonical_map, schemas
+
+
+def _strip_trailing_extra_closers(raw_slice: str) -> Optional[str]:
+    """
+    Remove ONLY excess trailing closing braces/brackets (e.g. `}}}` at end of valid JSON).
+    NEVER closes missing opening brackets (truncated JSON returns None).
+    """
+    s = (raw_slice or "").strip()
+    if not s or s[0] not in ("{", "["):
+        return None
+    stack: List[str] = []
+    in_str = False
+    esc = False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in ("{", "["):
+            stack.append(ch)
+        elif ch in ("}", "]"):
+            if not stack:
+                return None
+            top = stack[-1]
+            if (top == "{" and ch == "}") or (top == "[" and ch == "]"):
+                stack.pop()
+                if not stack:
+                    rest = s[i + 1 :].strip()
+                    if not rest or all(c in "}] \t\r\n" for c in rest):
+                        return s[: i + 1]
+                    return None
+            else:
+                return None
+    return None
+
+
+def _validate_repaired_tool_item(
+    item: Dict[str, Any],
+    canonical_map: Dict[str, str],
+    schemas: Dict[str, Dict[str, Any]],
+) -> Optional[Tuple[str, dict]]:
+    raw_args = item.get("arguments")
+    if raw_args is not None and not isinstance(raw_args, (dict, str)):
+        return None
+    res = _sanitize_tool_item(item, canonical_map, schemas)
+    if not res:
+        return None
+    fn_name, args_obj = res
+    if not isinstance(args_obj, dict):
+        return None
+    req_fields = (schemas.get(fn_name) or {}).get("required") or []
+    if isinstance(req_fields, list):
+        for rk in req_fields:
+            if isinstance(rk, str) and rk not in args_obj:
+                return None
+    return fn_name, args_obj
+
+
+def _parse_local_candidate_json(
+    raw_slice: str,
+    canonical_map: Dict[str, str],
+    schemas: Dict[str, Dict[str, Any]],
+) -> List[Tuple[str, dict]]:
+    attempts: List[str] = []
+    trimmed = _strip_trailing_extra_closers(raw_slice)
+    if trimmed:
+        attempts.append(trimmed)
+    repaired_ws = repair_json_text(raw_slice)
+    trimmed_ws = _strip_trailing_extra_closers(repaired_ws)
+    if trimmed_ws and trimmed_ws not in attempts:
+        attempts.append(trimmed_ws)
+    repaired_q = repair_json_text(_repair_smart_unescaped_quotes(raw_slice))
+    trimmed_q = _strip_trailing_extra_closers(repaired_q)
+    if trimmed_q and trimmed_q not in attempts:
+        attempts.append(trimmed_q)
+
+    for cand in attempts:
+        try:
+            parsed = loads_relaxed_json(cand)
+        except Exception:
+            continue
+        items = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+        valid: List[Tuple[str, dict]] = []
+        for it in items:
+            if isinstance(it, dict):
+                res = _validate_repaired_tool_item(it, canonical_map, schemas)
+                if not res:
+                    valid = []
+                    break
+                valid.append(res)
+        if valid:
+            return valid
+    return []
+
+
+def repair_tool_json_locally(full_text: str, declared_tools: Optional[list] = None) -> Tuple[str, List[dict]]:
+    """
+    Deterministic local repair pass for closed ```tool_call or <tool_call> blocks that failed strict extraction
+    due to trailing extra braces/brackets, trailing commas, or unescaped string control chars.
+    Never invents parameters or closes truncated JSON.
+    """
+    if not declared_tools or not full_text:
+        return (full_text or "").strip(), []
+
+    canonical_map, schemas = _build_tool_lookup(declared_tools)
+    if not canonical_map:
+        return full_text.strip(), []
+
+    tool_calls: List[dict] = []
+    first_tool_pos = -1
+    outer_fence: Optional[Tuple[str, int]] = None
+    pos = 0
+    n = len(full_text)
+
+    while pos < n:
+        nl = full_text.find("\n", pos)
+        line_end = nl + 1 if nl != -1 else n
+        no_nl = full_text[pos:line_end].rstrip("\r\n")
+
+        if outer_fence is not None:
+            if _is_fence_closer(no_nl, *outer_fence):
+                outer_fence = None
+            pos = line_end
+            continue
+
+        opened = _find_fence_opener(no_nl)
+        if not opened:
+            pos = line_end
+            continue
+
+        prefix_txt, fch, flen, lang, same_line_rest = opened
+        if flen >= 4 or lang not in TOOL_LANGS:
+            if not prefix_txt:
+                outer_fence = (fch, flen)
+            pos = line_end
+            continue
+
+        fence_start = pos + len(prefix_txt)
+        scan_from = (fence_start + no_nl[len(prefix_txt):].find(same_line_rest)) if same_line_rest else line_end
+        m_fence_close = re.search(
+            r"(?:^|\n)[ \t]{0,3}(" + re.escape(fch) + r"{" + str(flen) + r",})(?=[ \t]*(?:\r?\n|$))",
+            full_text[scan_from:],
+        )
+        if not m_fence_close:
+            # Unclosed fence indicates truncated stream -> do NOT locally repair
+            break
+        raw_slice = full_text[scan_from : scan_from + m_fence_close.start()].strip()
+        repaired_list = _parse_local_candidate_json(raw_slice, canonical_map, schemas)
+        if repaired_list:
+            if first_tool_pos == -1:
+                first_tool_pos = fence_start
+            for fn_name, args_obj in repaired_list:
+                tool_calls.append({
+                    "id": f"call_{uuid.uuid4().hex[:12]}",
+                    "type": "function",
+                    "function": {"name": fn_name, "arguments": json.dumps(args_obj, ensure_ascii=False)},
+                })
+            pos = scan_from + m_fence_close.end()
+            continue
+
+        outer_fence = (fch, flen)
+        pos = line_end
+
+    clean = full_text[:first_tool_pos].strip() if first_tool_pos != -1 else full_text.strip()
+    if not tool_calls and _XML_TOOL_RE.search(clean):
+        def _extract_xml_repaired(m: re.Match[str]) -> str:
+            inner = m.group(1).strip()
+            repaired_xml = _parse_local_candidate_json(inner, canonical_map, schemas)
+            if not repaired_xml:
+                return m.group(0)
+            for fn_name, args_obj in repaired_xml:
+                tool_calls.append({
+                    "id": f"call_{uuid.uuid4().hex[:12]}",
+                    "type": "function",
+                    "function": {"name": fn_name, "arguments": json.dumps(args_obj, ensure_ascii=False)},
+                })
+            return ""
+        clean = _XML_TOOL_RE.sub(_extract_xml_repaired, clean).strip()
+    return clean, tool_calls
+
+
+def parse_emulated_tools(full_text: str, declared_tools: Optional[list] = None) -> Tuple[str, List[dict]]:
+    if not declared_tools:
+        return full_text.strip(), []
+
+    canonical_map, schemas = _build_tool_lookup(declared_tools)
 
     tool_calls: List[dict] = []
     first_tool_pos = -1

@@ -41,7 +41,20 @@ _DEFAULT_TOTALS = {
 }
 
 _NON_FAILURE_INCIDENT_KINDS = frozenset(
-    {"tool_parse_repaired", "post_run_salvaged", "rate_limit_recovered", "pool_wait_recovered"}
+    {
+        "tool_parse_repaired",
+        "tool_parse_repaired_local",
+        "post_run_salvaged",
+        "rate_limit_recovered",
+        "pool_wait_recovered",
+        "context_guard_shadow",
+        "context_guard_shadow_error",
+        "context_guard_blocked",
+        "context_guard_enforce_error",
+        "plan_store_error",
+        "plan_store_reinject",
+        "read_loop_nudge",
+    }
 )
 
 

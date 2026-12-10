@@ -38,7 +38,7 @@
     "telemetry_totals_file": "infinall_telemetry_totals.json",
     "sessions_file": "infinall_sessions.json",
     "pid_file": ".bridge.pid",
-    "tempmail_dir": "./tempmail",
+    "tempmail_dir": "D:\\SMS\\.hRhR_gateway-service\\__دومينات مؤقته",
     "tempmail_providers": [
       "tempmailclub",
       "inboxes",
@@ -58,13 +58,14 @@
     "allow_research_mode": false,
     "memory_enabled": false,
     "auto_skills_enabled": false,
-    "autoreg_enabled": false,
-    "min_pool_size": 2,
+    "autoreg_enabled": true,
+    "min_pool_size": 3,
     "timezone": "Africa/Cairo",
     "title": "Chat",
     "strip_system_tags": [
       "mcp_instructions",
-      "system-update"
+      "system-update",
+      "background-result"
     ]
   },
   "retry": {
@@ -73,20 +74,10 @@
     "default_rate_limit_cooldown_sec": 65,
     "headerless_rate_limit_cooldown_sec": 12,
     "refresh_headerless_cooldown_sec": 15,
-    "events_429_backoff_sec": [
-      1.0,
-      2.0,
-      3.0,
-      5.0
-    ],
+    "events_429_backoff_sec": [1.0, 2.0, 3.0, 5.0],
     "max_events_429_retries": 10,
-    "chat_429_inline_delays_sec": [
-      1.2,
-      2.5
-    ],
-    "refresh_429_inline_delays_sec": [
-      1.5
-    ],
+    "chat_429_inline_delays_sec": [1.2, 2.5],
+    "refresh_429_inline_delays_sec": [1.5],
     "refresh_min_interval_sec": 1.2,
     "cooldown_jitter_max_sec": 4.0,
     "max_inline_pool_wait_sec": 24.0,
@@ -105,12 +96,13 @@
     "lru_persist_interval_sec": 30,
     "pre_delta_rollover_failovers": 1,
     "pre_delta_empty_failovers": 1,
-    "pre_delta_incomplete_failovers": 1
+    "pre_delta_incomplete_failovers": 1,
+    "repair_429_wait_cap_sec": 15
   },
   "timeouts": {
     "default_sec": 90,
     "stream_sec": 720,
-    "auth_sec": 25,
+    "auth_sec": 40,
     "meta_sec": 20,
     "sse_keepalive_sec": 12.0,
     "token_expiry_buffer_sec": 60,
@@ -132,7 +124,12 @@
     "preserve_recent_tool_chars": 32000,
     "anchor_max_chars": 12000,
     "pinned_goal_max_chars": 2400,
+    "structured_plan_max_chars": 30000,
+    "structured_plan_history_ratio": 0.28,
+    "structured_plan_pinned_max_chars": 8000,
     "middle_ledger_max_chars": 5200,
+    "read_loop_max_consecutive_turns": 8,
+    "read_loop_duplicate_threshold": 2,
     "rollover_step_ratio": 0.5,
     "per_model_history_scale": {
       "claude-opus-5-5": 2.0,
@@ -145,107 +142,62 @@
       "council": 0.7,
       "council-deep": 0.9
     },
-    "titling_max_tokens": [
-      16,
-      20,
-      32,
-      40,
-      50,
-      64,
-      80,
-      100
-    ]
+    "titling_max_tokens": [16, 20, 32, 40, 50, 64, 80, 100]
   },
   "models": {
     "claude-opus-5-5": {
       "name": "Claude Opus 5.5",
       "provider": "Anthropic",
       "window": 1000000,
-      "aliases": [
-        "opus",
-        "opus-5.5",
-        "claude-opus"
-      ]
+      "aliases": ["opus", "opus-5.5", "claude-opus"]
     },
     "claude-sonnet-5-5": {
       "name": "Claude Sonnet 5.5",
       "provider": "Anthropic",
       "window": 1000000,
-      "aliases": [
-        "sonnet",
-        "sonnet-5.5",
-        "claude-sonnet"
-      ]
+      "aliases": ["sonnet", "sonnet-5.5", "claude-sonnet"]
     },
     "claude-fable-5-2": {
       "name": "Claude Fable 5.2",
       "provider": "Anthropic",
       "window": 128000,
-      "aliases": [
-        "fable",
-        "fable-5.2",
-        "claude-fable"
-      ]
+      "aliases": ["fable", "fable-5.2", "claude-fable"]
     },
     "gpt-6.2-astra": {
       "name": "GPT-6.2 Astra",
       "provider": "OpenAI",
       "window": 922000,
-      "aliases": [
-        "astra",
-        "gpt-astra",
-        "gpt6-astra",
-        "gpt-6-astra"
-      ]
+      "aliases": ["astra", "gpt-astra", "gpt6-astra", "gpt-6-astra"]
     },
     "gpt-6.2-sol": {
       "name": "GPT-6.2 Sol",
       "provider": "OpenAI",
       "window": 922000,
-      "aliases": [
-        "sol",
-        "gpt-sol",
-        "gpt6-sol"
-      ]
+      "aliases": ["sol", "gpt-sol", "gpt6-sol"]
     },
     "FW-GLM-5.3": {
       "name": "GLM 5.3",
       "provider": "Zhipu",
       "window": 400000,
-      "aliases": [
-        "glm",
-        "glm-5.3",
-        "fw-glm"
-      ]
+      "aliases": ["glm", "glm-5.3", "fw-glm"]
     },
     "Kimi-K3.1-Pro": {
       "name": "Kimi K3.1 Pro",
       "provider": "Moonshot",
       "window": 128000,
-      "aliases": [
-        "kimi",
-        "kimi-k3",
-        "kimi-pro",
-        "Kimi-K2.6"
-      ]
+      "aliases": ["kimi", "kimi-k3", "kimi-pro", "Kimi-K2.6"]
     },
     "council": {
       "name": "🏛️ Site Model Council (Claude Trio · 3-Stage)",
       "provider": "Infinall",
       "window": 128000,
-      "aliases": [
-        "multi",
-        "site-council"
-      ]
+      "aliases": ["multi", "site-council"]
     },
     "council-deep": {
       "name": "💎 Local Deep Council (Opus 5.5 + GPT-6.2 Astra + Fable 5.2)",
       "provider": "Infinall",
       "window": 128000,
-      "aliases": [
-        "deep-council",
-        "council_deep"
-      ]
+      "aliases": ["deep-council", "council_deep"]
     }
   },
   "image_models": [
@@ -258,11 +210,7 @@
   "council_presets": {
     "council": {
       "orchestration": "upstream",
-      "members": [
-        "claude-opus-5-5",
-        "claude-sonnet-5-5",
-        "claude-fable-5-2"
-      ],
+      "members": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"],
       "chairman": "claude-opus-5-5",
       "council_marker": "<!-- infinall-council:v1 -->",
       "history_mode": "site",
@@ -280,23 +228,12 @@
     "council-deep": {
       "orchestration": "local",
       "fallback_orchestration": "upstream",
-      "members": [
-        "claude-opus-5-5",
-        "gpt-6.2-astra",
-        "claude-fable-5-2"
-      ],
+      "members": ["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"],
       "chairman": "claude-fable-5-2",
       "peer_review": "off",
       "anonymize_for_chairman": true,
       "tool_mode": "readonly_explore_then_council",
-      "readonly_tools": [
-        "read",
-        "glob",
-        "grep",
-        "webfetch",
-        "websearch",
-        "useai-compound_useai_read"
-      ],
+      "readonly_tools": ["read", "glob", "grep", "webfetch", "websearch", "useai-compound_useai_read"],
       "member_timeout_sec": 240.0,
       "chairman_timeout_sec": 240.0,
       "member_reply_max_chars_for_chairman": 15000,
@@ -346,12 +283,42 @@
   "telemetry": {
     "max_file_bytes": 5242880,
     "backup_count": 3,
-    "redact_keys": [
-      "access_token",
-      "refresh_token",
-      "authorization",
-      "cookie",
-      "set-cookie"
-    ]
+    "redact_keys": ["access_token", "refresh_token", "authorization", "cookie", "set-cookie"]
+  },
+  "context_guard": {
+    "enabled": true,
+    "shadow_mode": true,
+    "fail_closed": true,
+    "warning_ratio": 0.85,
+    "safety_reserve_chars": 12000,
+    "protocol_overhead_chars": 2000,
+    "chars_per_token_safe": 2.4,
+    "hard_ceiling_chars": 420000,
+    "per_model_safe_ceiling_chars": {
+      "claude-fable-5-2": 180000,
+      "Kimi-K3.1-Pro": 160000
+    }
+  },
+  "plan_store": {
+    "enabled": true,
+    "auto_reinject": true,
+    "dir": "%LOCALAPPDATA%\\infinall\\plans",
+    "max_revisions": 10,
+    "retention_days": 30
+  },
+  "pool_prewarm": {
+    "enabled": true,
+    "ready_target": 10,
+    "target_pool_size": 10,
+    "prewarm_interval_sec": 45,
+    "startup_delay_sec": 20,
+    "refresh_per_cycle": 1,
+    "refresh_ahead_sec": 600,
+    "registration_spacing_sec": 90,
+    "busy_first_ordering": true,
+    "cooldown_escalation_window_sec": 300,
+    "cooldown_max_sec": 120,
+    "transient_refresh_cooldown_sec": 30,
+    "transient_to_revoked_window_sec": 600
   }
 }

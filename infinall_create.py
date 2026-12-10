@@ -31,6 +31,7 @@ from infinall_chat import InfinallClient  # noqa: E402
 from infinall_runtime import (  # noqa: E402
     InfinallError,
     RateLimitError,
+    TransientUpstreamError,
     WafOrCaptchaBlockError,
     auth_refresh,
     check_waf_or_captcha,
@@ -299,6 +300,16 @@ def _pick_auto_referral(client: InfinallClient) -> Optional[str]:
     return None
 
 
+def _check_auth_step_response(resp: Any, endpoint_path: str) -> None:
+    check_waf_or_captcha(resp, f"POST {endpoint_path}")
+    if resp.status_code == 429:
+        raise RateLimitError(f"Auth rate limit on {endpoint_path}")
+    if resp.status_code in (403, 502, 503, 504):
+        raise TransientUpstreamError(f"{endpoint_path} upstream unavailable ({resp.status_code})")
+    if resp.status_code != 200:
+        raise InfinallError(f"{endpoint_path} failed ({resp.status_code}): {resp.text[:200]}")
+
+
 def register_one_account(
     client: InfinallClient,
     provider: str = "auto",
@@ -335,21 +346,13 @@ def register_one_account(
             hdrs = make_app_headers(cfg, device_id=dev_id, referer=referer, content_type="application/json")
 
             r_methods = sess.post(cfg.endpoint_url("auth_methods", "app_base"), headers=hdrs, json={"email": email_addr}, timeout=meta_tmo)
-            check_waf_or_captcha(r_methods, "POST /auth/methods")
-            if r_methods.status_code == 429:
-                raise RateLimitError("Auth rate limit on /auth/methods")
-            if r_methods.status_code != 200:
-                raise InfinallError(f"/auth/methods failed ({r_methods.status_code}): {r_methods.text[:200]}")
+            _check_auth_step_response(r_methods, "/auth/methods")
 
             if (r_methods.json().get("data") or {}).get("exists"):
                 continue
 
             r_ident = sess.post(cfg.endpoint_url("auth_identify", "app_base"), headers=hdrs, json={"email": email_addr}, timeout=meta_tmo)
-            check_waf_or_captcha(r_ident, "POST /auth/identify")
-            if r_ident.status_code == 429:
-                raise RateLimitError("Auth rate limit on /auth/identify")
-            if r_ident.status_code != 200:
-                raise InfinallError(f"/auth/identify failed ({r_ident.status_code}): {r_ident.text[:200]}")
+            _check_auth_step_response(r_ident, "/auth/identify")
 
             session_id = str((r_ident.json().get("data") or {}).get("sessionId") or "")
             if not session_id:
@@ -399,7 +402,7 @@ def register_one_account(
             )
             print(f"[✅] Saved account: {rec['email']} | credits={rec['total_credits']} | exp={rec['expires_at_cairo']}")
             return rec
-        except (WafOrCaptchaBlockError, RateLimitError):
+        except (WafOrCaptchaBlockError, RateLimitError, TransientUpstreamError):
             raise
         except Exception as exc:
             print(f"[!] Provider '{prov}' failed: {exc}")

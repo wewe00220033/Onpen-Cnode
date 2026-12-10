@@ -63,26 +63,37 @@ def format_openai_error(
 ) -> Dict[str, Any]:
     """
     Produce uniform OpenAI/OpenCode error JSON payload.
-    Terminal blocks include `[content_blocked]` + `[content_policy: <code>]` so OpenCode 2.4.5
-    immediately treats them as non-retryable `provider.content-filter` without Attempt 2 retries.
+    Terminal blocks keep `[content_policy: <code>]` so OpenCode 2.4.5 treats them as non-retryable
+    without Attempt 2 retries, while `empty_response` is classified separately from real
+    content blocks (no `[content_blocked]` tag, no `content_blocked` classification).
     """
     if is_terminal:
         code_val = err_code or "empty_response"
+        is_empty_resp = str(code_val).strip().lower() == "empty_response"
         core_msg = str(err_msg or "").strip()
         if core_msg.startswith("infinall_terminal_error:"):
             core_msg = core_msg[len("infinall_terminal_error:") :].strip()
-        prefix = "infinall_terminal_error: [content_blocked]" if "[content_blocked]" not in core_msg else "infinall_terminal_error:"
+        if is_empty_resp:
+            core_msg = core_msg.replace("[content_blocked]", "").strip()
+            prefix = "infinall_terminal_error:"
+        else:
+            prefix = (
+                "infinall_terminal_error: [content_blocked]"
+                if "[content_blocked]" not in core_msg
+                else "infinall_terminal_error:"
+            )
         msg = f"{prefix} {core_msg}".strip()
         if "content_policy" not in msg.lower():
             msg = f"{msg} [content_policy: {code_val}]"
+        classification = "empty_response" if is_empty_resp else "content_blocked"
         return {
             "error": {
                 "message": msg,
                 "type": "infinall_terminal_error",
                 "code": code_val,
-                "classification": "content_blocked",
-                "status": "content_blocked",
-                "error_type": "content_blocked",
+                "classification": classification,
+                "status": classification,
+                "error_type": classification,
                 "non_retryable": True,
                 "shield_cached": bool(shield_cached),
                 "handoff_mode": handoff_mode,

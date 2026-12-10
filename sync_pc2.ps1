@@ -1,15 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    Safe PC2 updater for Onpen-Cnode (supports -DryRun, blocks dirty tree, diverged branch, & tracked/staged/incoming sensitive files).
+    Safe PC2 updater for Onpen-Cnode with one-shot, dry-run, and polling watch modes.
 .NOTES
-    - Never runs `git reset --hard` or destructive rollbacks automatically.
-    - Note on -DryRun: `git fetch` updates remote refs inside `.git/` over the network,
-      but NEVER modifies working tree files or local `.gitignore`d state (`accounts_infinall.json`, logs, etc.).
+    Never uses reset --hard. All nine safety gates run on every synchronization attempt.
 #>
 [CmdletBinding()]
 param(
     [switch]$DryRun,
     [switch]$NoFetch,
+    [switch]$Watch,
+    [switch]$StopWatch,
+    [int]$IntervalSec = 60,
     [string]$Remote = "origin",
     [string]$Branch = "main",
     [string]$RepoDir = "",
@@ -20,10 +21,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-if ([string]::IsNullOrWhiteSpace($RepoDir)) {
-    $RepoDir = $PSScriptRoot
-}
+if ([string]::IsNullOrWhiteSpace($RepoDir)) { $RepoDir = $PSScriptRoot }
 $RepoDir = (Resolve-Path $RepoDir).Path
+$LockPath = Join-Path $RepoDir ".sync_watch.lock"
+$script:GitExitCode = 0
 
 $SensitivePatterns = @(
     '(^|[\\/])accounts_infinall\.json$',
@@ -45,33 +46,36 @@ $SensitivePatterns = @(
 )
 
 function Invoke-Git {
-    $prev = $ErrorActionPreference
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+    $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & git @args 2>$null
+        $output = & git -C $RepoDir @GitArgs 2>&1
+        $script:GitExitCode = $LASTEXITCODE
+        return $output
     } finally {
-        $ErrorActionPreference = $prev
+        $ErrorActionPreference = $previousPreference
     }
 }
 
 function Test-SensitivePath {
     param([string]$RelPath)
     if ([string]::IsNullOrWhiteSpace($RelPath)) { return $false }
-    $norm = $RelPath.Trim().Replace('\', '/')
-    foreach ($pat in $SensitivePatterns) {
-        if ($norm -imatch $pat) { return $true }
+    $normalized = $RelPath.Trim().Replace('\', '/')
+    foreach ($pattern in $SensitivePatterns) {
+        if ($normalized -imatch $pattern) { return $true }
     }
     return $false
 }
 
 function Get-BridgePort {
     param([string]$RootDir)
-    $cfgPath = Join-Path $RootDir "infinall_bridge_config.json"
-    if (Test-Path $cfgPath) {
+    $configPath = Join-Path $RootDir "infinall_bridge_config.json"
+    if (Test-Path -LiteralPath $configPath) {
         try {
-            $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
-            if ($cfg.server -and $cfg.server.port) { return [int]$cfg.server.port }
-            if ($cfg.port) { return [int]$cfg.port }
+            $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+            if ($config.server -and $config.server.port) { return [int]$config.server.port }
+            if ($config.port) { return [int]$config.port }
         } catch { }
     }
     return 8024
@@ -83,180 +87,142 @@ function Verify-BridgeHealth {
         [string]$OldBootPid = "",
         [int]$MaxAttempts = 20
     )
-    for ($i = 0; $i -lt $MaxAttempts; $i++) {
+    for ($attempt = 0; $attempt -lt $MaxAttempts; $attempt++) {
         try {
-            $h = Invoke-RestMethod -Uri $Url -TimeoutSec 2
-            $st = [string]$h.status
-            $newPid = [string]$h.boot_pid
-            if ($st -in @("ok", "degraded")) {
+            $health = Invoke-RestMethod -Uri $Url -TimeoutSec 2
+            $status = [string]$health.status
+            $newPid = [string]$health.boot_pid
+            if ($status -in @("ok", "degraded")) {
                 if ($OldBootPid -and $newPid -eq $OldBootPid) {
                     Start-Sleep -Milliseconds 500
                     continue
                 }
-                Write-Host "[OK] Bridge alive on $Url (status=$st, boot_pid=$newPid, pool=$($h.pool.ready)/$($h.pool.total))."
+                Write-Host "[OK] Bridge alive on $Url (status=$status, boot_pid=$newPid, pool=$($health.pool.ready)/$($health.pool.total))."
                 return $true
             }
         } catch { }
         Start-Sleep -Milliseconds 500
     }
-    Write-Host "[WARN] Bridge did not confirm new process /health (ok|degraded) at $Url."
+    Write-Host "[WARN] Bridge did not confirm health (ok|degraded) at $Url after restart."
     return $false
 }
 
-Push-Location $RepoDir
-try {
-    if ($TestSimulateBridgeRestart -and -not [string]::IsNullOrWhiteSpace($HealthUrl)) {
-        $ok = Verify-BridgeHealth -Url $HealthUrl -OldBootPid "old_pid_1" -MaxAttempts 2
-        if ($ok) { exit 0 } else { exit 1 }
+function Invoke-SyncOnce {
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoDir ".git") -PathType Container)) {
+        Write-Host "[ERROR] Not a git repository: $RepoDir"
+        return 1
     }
 
-    if (-not (Test-Path (Join-Path $RepoDir ".git"))) {
-        Write-Output "[ERROR] Not a git repository: $RepoDir"
-        exit 1
+    # Gate 1: verify the configured remote identity.
+    $remoteUrl = ((Invoke-Git remote get-url $Remote) | Out-String).Trim()
+    if ($script:GitExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($remoteUrl)) {
+        Write-Host "[BLOCKED] Remote '$Remote' is not configured."
+        return 1
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedRepoRegex) -and $remoteUrl -notmatch $ExpectedRepoRegex) {
+        Write-Host "[BLOCKED] Remote '$Remote' URL ($remoteUrl) does not match the expected repository."
+        return 1
     }
 
-    # 1. Verify remote URL identity with anchored regex before any fetch or merge
-    $remoteUrl = (Invoke-Git remote get-url $Remote) | Out-String
-    $remoteUrl = $remoteUrl.Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteUrl)) {
-        Write-Output "[BLOCKED] Remote '$Remote' is not configured."
-        exit 1
-    }
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedRepoRegex) -and ($remoteUrl -notmatch $ExpectedRepoRegex)) {
-        Write-Output "[BLOCKED] Remote '$Remote' URL ($remoteUrl) does not match expected anchored pattern '$ExpectedRepoRegex'."
-        exit 1
-    }
+    # Gate 2: inspect the working tree before fetch or merge.
+    $dirty = @(Invoke-Git status --porcelain)
+    if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] git status failed."; return 1 }
+    $dirty = @($dirty | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 
-    # 2. Check working tree status FIRST (git status --porcelain)
-    $rawDirty = @(Invoke-Git status --porcelain)
-    if ($LASTEXITCODE -ne 0) { Write-Output "[ERROR] git status failed."; exit 1 }
-    $dirty = @($rawDirty | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-
-    # 3. Check committed tracked files (git ls-tree) and staged files (git diff --cached) separately
-    $rawTree = @(Invoke-Git ls-tree -r HEAD --name-only)
-    if ($LASTEXITCODE -ne 0) { Write-Output "[ERROR] git ls-tree failed."; exit 1 }
-    $trackedSensitive = @($rawTree | Where-Object { Test-SensitivePath $_ })
+    # Gate 3: reject sensitive files already committed in HEAD.
+    $tracked = @(Invoke-Git ls-tree -r HEAD --name-only)
+    if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] git ls-tree failed."; return 1 }
+    $trackedSensitive = @($tracked | Where-Object { Test-SensitivePath ([string]$_) })
     if ($trackedSensitive.Count -gt 0) {
-        Write-Output "[BLOCKED] Sensitive file(s) are committed in HEAD (git ls-tree):"
+        Write-Host "[BLOCKED] Sensitive file(s) are committed in HEAD:"
         $trackedSensitive | ForEach-Object { Write-Output "  - $_" }
-        Write-Output "Manual action required: remove from git history/index before syncing (never auto-reset)."
-        exit 1
+        return 1
     }
 
-    $rawStaged = @(Invoke-Git diff --cached --name-only)
-    if ($LASTEXITCODE -ne 0) { Write-Output "[ERROR] git diff --cached failed."; exit 1 }
-    $stagedSensitive = @($rawStaged | Where-Object { Test-SensitivePath $_ })
+    # Gate 4: reject sensitive files staged in the local index.
+    $staged = @(Invoke-Git diff --cached --name-only)
+    if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] git diff --cached failed."; return 1 }
+    $stagedSensitive = @($staged | Where-Object { Test-SensitivePath ([string]$_) })
     if ($stagedSensitive.Count -gt 0) {
-        Write-Output "[BLOCKED] Sensitive file(s) are staged in index (git diff --cached):"
+        Write-Host "[BLOCKED] Sensitive file(s) are staged in the local index:"
         $stagedSensitive | ForEach-Object { Write-Output "  - $_" }
-        Write-Output "Manual action required: git reset HEAD <file> (never auto-reset)."
-        exit 1
+        return 1
     }
 
-    # 4. Fetch remote refs (note: updates .git remote refs only; never touches working files)
+    # Gate 5: fetch and verify the target remote ref.
     if (-not $NoFetch) {
-        if ($DryRun) {
-            Write-Output "[DRY-RUN] Note: 'git fetch $Remote $Branch' updates remote refs inside .git/ only; working files and local credentials are untouched."
-        }
-        $null = Invoke-Git fetch $Remote $Branch --quiet
-        if ($LASTEXITCODE -ne 0) {
-            Write-Output "[ERROR] git fetch $Remote $Branch failed."
-            exit 1
-        }
+        if ($DryRun) { Write-Output "[DRY-RUN] Fetch updates remote refs only; it does not modify working files." }
+        $fetchOutput = @(Invoke-Git fetch $Remote $Branch --quiet)
+        if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] git fetch failed: $($fetchOutput -join ' ')"; return 1 }
     }
-
     $targetRef = "$Remote/$Branch"
     $null = Invoke-Git rev-parse --verify $targetRef
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "[ERROR] Target ref '$targetRef' not found."
-        exit 1
-    }
+    if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] Target ref '$targetRef' not found."; return 1 }
 
-    # 5. Fast-forward ancestry check BEFORE diff inspection
+    # Gate 6: require a fast-forward ancestry relationship.
     $null = Invoke-Git merge-base --is-ancestor HEAD $targetRef
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "[BLOCKED] Local branch HEAD is NOT an ancestor of $targetRef (diverged or ahead). Refusing sync (no auto reset --hard)."
-        Write-Output "Manual hint: inspect 'git log --oneline --graph --left-right HEAD...$targetRef'."
-        exit 1
+    if ($script:GitExitCode -ne 0) {
+        Write-Host "[BLOCKED] Local HEAD is not an ancestor of $targetRef (ahead or diverged)."
+        return 1
     }
 
-    # 6. Inspect diff --name-status HEAD..origin/main (covers A, M, D, R*)
-    $rawDiff = @(Invoke-Git diff --name-status "HEAD..$targetRef")
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "[ERROR] git diff --name-status failed."
-        exit 1
-    }
-    $diffLines = @($rawDiff | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-
+    # Gate 7: inspect every incoming add/modify/delete/rename path.
+    $diffLines = @(Invoke-Git diff --name-status "HEAD..$targetRef")
+    if ($script:GitExitCode -ne 0) { Write-Output "[ERROR] Incoming diff inspection failed."; return 1 }
+    $diffLines = @($diffLines | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     $incomingSensitive = New-Object System.Collections.Generic.List[string]
     $changedPaths = New-Object System.Collections.Generic.List[string]
-    foreach ($ln in $diffLines) {
-        $parts = $ln -split "`t"
+    foreach ($line in $diffLines) {
+        $parts = ([string]$line) -split "`t"
         $status = $parts[0].Trim()
         if ($parts.Count -ge 3 -and $status.StartsWith("R")) {
             $oldPath = $parts[1].Trim()
             $newPath = $parts[2].Trim()
             $changedPaths.Add($oldPath)
             $changedPaths.Add($newPath)
-            if ((Test-SensitivePath $oldPath) -or (Test-SensitivePath $newPath)) {
-                $incomingSensitive.Add("$status : $oldPath -> $newPath")
-            }
+            if ((Test-SensitivePath $oldPath) -or (Test-SensitivePath $newPath)) { $incomingSensitive.Add("$status : $oldPath -> $newPath") }
         } elseif ($parts.Count -ge 2) {
-            $p = $parts[1].Trim()
-            $changedPaths.Add($p)
-            if (Test-SensitivePath $p) {
-                $incomingSensitive.Add("$status : $p")
-            }
+            $path = $parts[1].Trim()
+            $changedPaths.Add($path)
+            if (Test-SensitivePath $path) { $incomingSensitive.Add("$status : $path") }
         }
     }
-
     if ($incomingSensitive.Count -gt 0) {
-        Write-Output "[BLOCKED] Incoming diff touches sensitive path(s):"
+        Write-Host "[BLOCKED] Incoming diff touches sensitive path(s):"
         $incomingSensitive | ForEach-Object { Write-Output "  - $_" }
-        exit 1
+        return 1
     }
 
+    # Gate 8: dry-run report or reject a dirty working tree before merge.
     if ($DryRun) {
-        Write-Output "[DRY-RUN] Working tree clean: $($dirty.Count -eq 0)"
+        Write-Host "[DRY-RUN] Working tree clean: $($dirty.Count -eq 0)"
         if ($dirty.Count -gt 0) {
-            Write-Output "[DRY-RUN] Would REFUSE actual sync because local changes exist:"
+            Write-Host "[DRY-RUN] Actual sync would refuse these local changes:"
             $dirty | ForEach-Object { Write-Output "  $_" }
         }
-        if ($diffLines.Count -eq 0) {
-            Write-Output "[DRY-RUN] Already up to date with $targetRef (0 changes)."
-        } else {
-            Write-Output "[DRY-RUN] Pending fast-forward changes from ${targetRef}:"
+        if ($diffLines.Count -eq 0) { Write-Output "[DRY-RUN] Already up to date with $targetRef." }
+        else {
+            Write-Host "[DRY-RUN] Pending fast-forward changes from ${targetRef}:"
             $diffLines | ForEach-Object { Write-Output "  $_" }
         }
-        exit 0
+        return 0
     }
-
     if ($dirty.Count -gt 0) {
-        Write-Output "[BLOCKED] Working tree has uncommitted local changes. Refusing sync (no auto git reset --hard)."
+        Write-Host "[BLOCKED] Working tree has uncommitted local changes; no files were reset."
         $dirty | ForEach-Object { Write-Output "  $_" }
-        Write-Output "Inspect with 'git status' or stash/commit manually before syncing."
-        exit 1
+        return 1
     }
+    if ($diffLines.Count -eq 0) { Write-Output "[OK] Already up to date with $targetRef."; return 0 }
 
-    if ($diffLines.Count -eq 0) {
-        Write-Output "[OK] Already up to date with $targetRef."
-        exit 0
-    }
-
-    # 7. Fast-forward merge only
-    $null = Invoke-Git merge --ff-only $targetRef
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "[BLOCKED] Fast-forward merge not possible. Resolve manually (no automatic reset --hard)."
-        Write-Output "Manual hint: check 'git log --oneline --graph -n 10' before deciding."
-        exit 1
-    }
-
-    Write-Output "[OK] Updated $($diffLines.Count) file entry(s) from $targetRef."
+    # Gate 9: perform a fast-forward-only merge.
+    $mergeOutput = @(Invoke-Git merge --ff-only $targetRef)
+    if ($script:GitExitCode -ne 0) { Write-Output "[BLOCKED] Fast-forward merge failed: $($mergeOutput -join ' ')"; return 1 }
+    Write-Host "[OK] Updated $($diffLines.Count) file entry(s) from $targetRef."
 
     $needsRestart = $false
-    foreach ($cp in $changedPaths) {
-        $n = $cp.Replace('\', '/')
-        if ($n -match '^(infinall_opencode_bridge\.py|infinall_bridge_config\.json|infinall_runtime/|plugin/)') {
+    foreach ($changedPath in $changedPaths) {
+        $normalized = $changedPath.Replace('\', '/')
+        if ($normalized -match '^(infinall_opencode_bridge\.py|infinall_bridge_config\.json|infinall_runtime/|plugin/)') {
             $needsRestart = $true
             break
         }
@@ -264,29 +230,77 @@ try {
 
     if ($needsRestart) {
         $startBat = Join-Path $RepoDir "start_infinall_bridge.bat"
-        if (-not (Test-Path $startBat)) {
-            Write-Output "[WARN] start_infinall_bridge.bat not found; skipping restart."
-            exit 0
+        if (-not (Test-Path -LiteralPath $startBat -PathType Leaf)) {
+            Write-Host "[WARN] start_infinall_bridge.bat not found; skipping restart."
+            return 0
         }
         $port = Get-BridgePort -RootDir $RepoDir
-        $effHealthUrl = if ([string]::IsNullOrWhiteSpace($HealthUrl)) { "http://127.0.0.1:$port/health" } else { $HealthUrl }
-        $oldPid = ""
-        try {
-            $pre = Invoke-RestMethod -Uri $effHealthUrl -TimeoutSec 2
-            $oldPid = [string]$pre.boot_pid
-        } catch { }
-
-        Write-Output "[SYNC] Bridge/plugin files changed — running graceful restart via start_infinall_bridge.bat (port $port)..."
+        $effectiveHealthUrl = if ([string]::IsNullOrWhiteSpace($HealthUrl)) { "http://127.0.0.1:$port/health" } else { $HealthUrl }
+        Write-Host "[SYNC] Bridge/runtime/config files changed; restarting bridge on port $port."
         & cmd /c "`"$startBat`""
-        if ($LASTEXITCODE -ne 0) {
-            Write-Output "[WARN] start_infinall_bridge.bat exited with code $LASTEXITCODE."
-        }
-        $null = Verify-BridgeHealth -Url $effHealthUrl -OldBootPid $oldPid -MaxAttempts 20
+        if ($LASTEXITCODE -ne 0) { Write-Output "[WARN] start_infinall_bridge.bat exited with code $LASTEXITCODE." }
+        $null = Verify-BridgeHealth -Url $effectiveHealthUrl -MaxAttempts 20
     } else {
-        Write-Output "[SYNC] No bridge restart needed."
+        Write-Host "[SYNC] No bridge restart needed."
     }
-    exit 0
+    return 0
 }
-finally {
-    Pop-Location
+
+function Get-LockPid {
+    if (-not (Test-Path -LiteralPath $LockPath -PathType Leaf)) { return 0 }
+    $raw = (Get-Content -LiteralPath $LockPath -Raw).Trim()
+    $pidValue = 0
+    if ([int]::TryParse($raw, [ref]$pidValue)) { return $pidValue }
+    return 0
 }
+
+function Test-ProcessAlive {
+    param([int]$ProcessId)
+    if ($ProcessId -le 0) { return $false }
+    return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
+}
+
+function Stop-SyncWatcher {
+    $lockPid = Get-LockPid
+    if ($lockPid -gt 0 -and $lockPid -ne $PID -and (Test-ProcessAlive $lockPid)) {
+        Stop-Process -Id $lockPid -Force -ErrorAction Stop
+        Write-Host "[OK] Stopped sync watcher PID $lockPid."
+    } elseif ($lockPid -eq $PID) {
+        Write-Host "[WARN] Lock points to the current process; not stopping itself."
+    } else {
+        Write-Host "[OK] No active sync watcher found."
+    }
+    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
+    Write-Host "[OK] Sync watcher lock removed."
+    return 0
+}
+
+function Start-SyncWatcher {
+    $existingPid = Get-LockPid
+    if ($existingPid -gt 0 -and (Test-ProcessAlive $existingPid)) {
+        Write-Host "[BLOCKED] Sync watcher already running as PID $existingPid."
+        return 1
+    }
+    if ($IntervalSec -lt 5) { Write-Output "[BLOCKED] IntervalSec must be at least 5."; return 1 }
+    try {
+        Set-Content -LiteralPath $LockPath -Value $PID -Encoding ASCII
+        Write-Host "[WATCH] PC2 sync watcher started (PID $PID, interval ${IntervalSec}s)."
+        while ($true) {
+            $result = Invoke-SyncOnce
+            if ($result -ne 0) { Write-Output "[WATCH] Sync attempt blocked/failed; retrying in ${IntervalSec}s." }
+            Start-Sleep -Seconds $IntervalSec
+        }
+    } finally {
+        Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
+        Write-Host "[WATCH] PC2 sync watcher stopped; lock removed."
+    }
+}
+
+if ($TestSimulateBridgeRestart -and -not [string]::IsNullOrWhiteSpace($HealthUrl)) {
+    $healthy = Verify-BridgeHealth -Url $HealthUrl -OldBootPid "old_pid_1" -MaxAttempts 2
+    if ($healthy) { exit 0 }
+    exit 1
+}
+if ($StopWatch) { exit (Stop-SyncWatcher) }
+if ($Watch) { exit (Start-SyncWatcher) }
+exit (Invoke-SyncOnce)

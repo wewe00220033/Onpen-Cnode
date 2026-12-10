@@ -36,13 +36,7 @@ test("guard_core loads SSOT shared/terminal_markers.json synchronized with insta
 
   const installedDir = path.join(os.homedir(), ".config", "opencode", "plugins", "infinall-guard");
   if (fs.existsSync(installedDir)) {
-    const resolvedInstalled = fs.realpathSync(installedDir).toLowerCase();
-    const resolvedLocal = fs.realpathSync(path.resolve("plugin")).toLowerCase();
-    if (resolvedInstalled === resolvedLocal) {
-      assert.equal(resolvedInstalled, resolvedLocal);
-    } else {
-      assert.equal(fs.existsSync(path.join(installedDir, "guard_core.mjs")), true);
-    }
+    assert.equal(fs.realpathSync(installedDir).toLowerCase(), fs.realpathSync(path.resolve("plugin")).toLowerCase());
   }
 });
 

@@ -38,11 +38,11 @@ from .contracts import (
     WafOrCaptchaBlockError,
 )
 from .council import SiteCouncilRenderer, filter_readonly_tools, is_local_council, is_upstream_council, run_local_council
-from .prompting import clip_text_at_boundary, extract_tool_names, prepare_infinall_turns_with_meta
+from .prompting import clip_text_at_boundary, detect_read_loop, extract_tool_names, prepare_infinall_turns_with_meta
 from .sessions import HandoffPlan, InfinallSessionTracker
 from .shield import DuplicateBlockShield, compute_root_signature, make_shield_key, make_tail_signature
 from .telemetry import TelemetryStore, build_auto_diagnosis
-from .toolcall import ThinkingStreamParser, split_thinking_and_text
+from .toolcall import ThinkingStreamParser, repair_tool_json_locally, split_thinking_and_text
 from .transport import (
     auth_refresh,
     check_waf_or_captcha,
@@ -90,6 +90,7 @@ __all__ = [
     "clip_text_at_boundary",
     "compute_root_signature",
     "decode_jwt_payload",
+    "detect_read_loop",
     "extract_rate_limit_headers",
     "extract_tool_names",
     "format_cairo_epoch",
@@ -111,6 +112,7 @@ __all__ = [
     "parse_retry_after_detailed",
     "prepare_infinall_turns_with_meta",
     "redact_secrets",
+    "repair_tool_json_locally",
     "require_filelock",
     "resolve_council_params",
     "resolve_model",

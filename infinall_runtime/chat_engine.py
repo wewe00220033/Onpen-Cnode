@@ -1173,6 +1173,7 @@ class ChatEngine:
                 pass
             em = str(acc["email"])
             tried_emails.append(em)
+            self.accounts.mark_account_busy(em)
             if force_fresh_conv:
                 conv_is_fresh = True
                 conv_id = f"conversation-{uuid.uuid4()}"
@@ -1208,6 +1209,7 @@ class ChatEngine:
                             title=eff_title,
                             files=files,
                         )
+                        self.accounts.reset_rate_limit_strikes(em)
                         if chat_429_idx > 0 and self.telemetry:
                             self.telemetry.record_rate_limit_event("POST /chat", status_code=201, recovered=True)
                         break
@@ -1371,6 +1373,7 @@ class ChatEngine:
                                 raise TransientUpstreamError(f"Pre-delta stream incomplete ({ev.get('reason') or 'no_done_marker'}).")
                             ev = {**ev, "code": str(ev.get("code") or "stream_timeout_empty")}
                         yield ev
+                    self.accounts.reset_rate_limit_strikes(em)
                     return
                 except InfinallTerminalError:
                     raise
@@ -1404,6 +1407,8 @@ class ChatEngine:
                 if account_email:
                     raise
                 continue
+            finally:
+                self.accounts.release_account_busy(em)
 
         if last_transient_err is not None:
             raise last_transient_err

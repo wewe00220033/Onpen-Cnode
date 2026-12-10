@@ -215,6 +215,7 @@ def validate_config_dict(raw: Any) -> Dict[str, Any]:
         "refresh_min_interval_sec",
         "cooldown_jitter_max_sec",
         "max_inline_pool_wait_sec",
+        "repair_429_wait_cap_sec",
     ):
         if ork in retry:
             val = retry.get(ork)
@@ -252,11 +253,20 @@ def validate_config_dict(raw: Any) -> Dict[str, Any]:
             raise InfinallConfigError(f"compaction.{ck} must be a positive integer.")
     if not isinstance(comp.get("titling_max_tokens"), list):
         raise InfinallConfigError("compaction.titling_max_tokens must be a list of integers.")
-    for ock in ("max_history_chars_handoff", "older_tool_max_chars", "keep_recent_full_tools", "middle_ledger_max_chars", "preserve_recent_tool_chars", "anchor_max_chars", "pinned_goal_max_chars"):
+    for ock in ("max_history_chars_handoff", "older_tool_max_chars", "keep_recent_full_tools", "middle_ledger_max_chars", "preserve_recent_tool_chars", "anchor_max_chars", "pinned_goal_max_chars", "structured_plan_max_chars", "structured_plan_pinned_max_chars"):
         if ock in comp:
             val = comp.get(ock)
             if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
                 raise InfinallConfigError(f"compaction.{ock} must be a positive integer.")
+    for nck in ("read_loop_max_consecutive_turns", "read_loop_duplicate_threshold"):
+        if nck in comp:
+            val = comp.get(nck)
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+                raise InfinallConfigError(f"compaction.{nck} must be a non-negative integer.")
+    if "structured_plan_history_ratio" in comp:
+        val = comp.get("structured_plan_history_ratio")
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not (0 < float(val) <= 1.0):
+            raise InfinallConfigError("compaction.structured_plan_history_ratio must be a number in (0, 1].")
     if "rollover_step_chars" in comp:
         val = comp.get("rollover_step_chars")
         if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
@@ -348,6 +358,75 @@ def validate_config_dict(raw: Any) -> Dict[str, Any]:
         if not isinstance(vis, list) or any(not isinstance(x, str) or not x.strip() for x in vis):
             raise InfinallConfigError("models_sync.visible_opencode_models must be a list of non-empty strings.")
 
+    if "context_guard" in raw:
+        cg = raw.get("context_guard")
+        if not isinstance(cg, dict):
+            raise InfinallConfigError("context_guard must be a JSON object.")
+        for bck in ("enabled", "shadow_mode", "fail_closed"):
+            if bck in cg and not isinstance(cg.get(bck), bool):
+                raise InfinallConfigError(f"context_guard.{bck} must be boolean.")
+        for ick in ("safety_reserve_chars", "protocol_overhead_chars", "hard_ceiling_chars"):
+            if ick in cg:
+                iv = cg.get(ick)
+                if not isinstance(iv, int) or isinstance(iv, bool) or iv < 0:
+                    raise InfinallConfigError(f"context_guard.{ick} must be a non-negative integer.")
+        if "chars_per_token_safe" in cg:
+            cpt = cg.get("chars_per_token_safe")
+            if not isinstance(cpt, (int, float)) or isinstance(cpt, bool) or cpt <= 0:
+                raise InfinallConfigError("context_guard.chars_per_token_safe must be a positive number.")
+        if "warning_ratio" in cg:
+            wr = cg.get("warning_ratio")
+            if not isinstance(wr, (int, float)) or isinstance(wr, bool) or not (0 < float(wr) <= 1.0):
+                raise InfinallConfigError("context_guard.warning_ratio must be a number in (0, 1].")
+        if "per_model_safe_ceiling_chars" in cg:
+            pmsc = cg.get("per_model_safe_ceiling_chars")
+            if not isinstance(pmsc, dict) or any(not isinstance(v, int) or isinstance(v, bool) or v <= 0 for v in pmsc.values()):
+                raise InfinallConfigError("context_guard.per_model_safe_ceiling_chars must map model names to positive integers.")
+
+    if "plan_store" in raw:
+        ps_cfg = raw.get("plan_store")
+        if not isinstance(ps_cfg, dict):
+            raise InfinallConfigError("plan_store must be a JSON object.")
+        for bpk in ("enabled", "auto_reinject"):
+            if bpk in ps_cfg and not isinstance(ps_cfg.get(bpk), bool):
+                raise InfinallConfigError(f"plan_store.{bpk} must be boolean.")
+        if "dir" in ps_cfg and (not isinstance(ps_cfg.get("dir"), str) or not ps_cfg["dir"].strip()):
+            raise InfinallConfigError("plan_store.dir must be a non-empty string.")
+        for ipk in ("max_revisions", "retention_days"):
+            if ipk in ps_cfg:
+                iv = ps_cfg.get(ipk)
+                if not isinstance(iv, int) or isinstance(iv, bool) or iv <= 0:
+                    raise InfinallConfigError(f"plan_store.{ipk} must be a positive integer.")
+
+    if "pool_prewarm" in raw:
+        pw = raw.get("pool_prewarm")
+        if not isinstance(pw, dict):
+            raise InfinallConfigError("pool_prewarm must be a JSON object.")
+        for bpw in ("enabled", "busy_first_ordering"):
+            if bpw in pw and not isinstance(pw.get(bpw), bool):
+                raise InfinallConfigError(f"pool_prewarm.{bpw} must be boolean.")
+        for ipw in ("ready_target", "target_pool_size", "refresh_per_cycle"):
+            if ipw in pw:
+                iv = pw.get(ipw)
+                if not isinstance(iv, int) or isinstance(iv, bool) or iv < 0:
+                    raise InfinallConfigError(f"pool_prewarm.{ipw} must be a non-negative integer.")
+        for npw in (
+            "prewarm_interval_sec",
+            "startup_delay_sec",
+            "refresh_ahead_sec",
+            "registration_spacing_sec",
+            "cooldown_escalation_window_sec",
+            "cooldown_max_sec",
+            "transient_refresh_cooldown_sec",
+            "transient_to_revoked_window_sec",
+        ):
+            if npw in pw:
+                nv = pw.get(npw)
+                if not isinstance(nv, (int, float)) or isinstance(nv, bool) or nv < 0:
+                    raise InfinallConfigError(f"pool_prewarm.{npw} must be a non-negative number.")
+        if "prewarm_interval_sec" in pw and float(pw["prewarm_interval_sec"]) <= 0:
+            raise InfinallConfigError("pool_prewarm.prewarm_interval_sec must be positive.")
+
     return copy.deepcopy(raw)
 
 
@@ -384,6 +463,18 @@ class BridgeConfig:
     @property
     def compaction(self) -> Dict[str, Any]:
         return self.raw["compaction"]
+
+    @property
+    def context_guard(self) -> Dict[str, Any]:
+        return dict(self.raw.get("context_guard") or {})
+
+    @property
+    def plan_store(self) -> Dict[str, Any]:
+        return dict(self.raw.get("plan_store") or {})
+
+    @property
+    def pool_prewarm(self) -> Dict[str, Any]:
+        return dict(self.raw.get("pool_prewarm") or {})
 
     @property
     def models(self) -> Dict[str, Dict[str, Any]]:

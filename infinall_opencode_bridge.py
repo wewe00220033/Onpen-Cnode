@@ -77,15 +77,33 @@ from infinall_runtime import (  # noqa: E402
     resolve_model_optional,
     run_local_council,
 )
+from infinall_runtime.context_guard import (  # noqa: E402
+    evaluate_preflight,
+    format_local_guard_pause_payload,
+    measure_total_input,
+    resolve_safe_ceiling,
+)
+from infinall_runtime.plan_store import (  # noqa: E402
+    derive_session_keys,
+    detect_active_phase_hint,
+    load_active_plan,
+    resolve_active_bundle,
+    resolve_plan_store_dir,
+    upsert_detected_plan,
+)
 from infinall_runtime.prompting import (  # noqa: E402
     build_system_prompt,
+    detect_read_loop,
+    detect_structured_plan,
     extract_tool_names,
     flatten_content as _flatten_content,
     format_message_as_text,
     generate_instant_title,
     is_compaction_request,
+    is_synthetic_user_message,
     is_titling_request,
     prepare_infinall_turns,
+    strip_plan_injection_blocks,
     strip_system_tags as _strip_system_tags,
 )
 from infinall_runtime.toolcall import (  # noqa: E402
@@ -95,6 +113,7 @@ from infinall_runtime.toolcall import (  # noqa: E402
     handle_truncated_tool_calls,
     parse_emulated_tools,
     repair_json_text as _repair_json_text,
+    repair_tool_json_locally,
     split_thinking_and_text,
     strip_accidental_path_params as _strip_accidental_path_params,
 )
@@ -323,7 +342,7 @@ def create_app(
     srv_handle = server_ref if server_ref is not None else {}
 
     autoreg_lock = threading.Lock()
-    autoreg_state = {"running": False}
+    autoreg_state = {"running": False, "last_signup_mono": 0.0}
     stream_lock = threading.Lock()
     stream_state = {"active_streams": 0, "draining": False, "drain_started": False}
 
@@ -331,20 +350,26 @@ def create_app(
         cfg_cur = mgr.get()
         if not cfg_cur.defaults["autoreg_enabled"]:
             return
+        pw = cfg_cur.pool_prewarm
+        spacing = max(0.0, float(pw.get("registration_spacing_sec", cfg_cur.retry.get("batch_signup_delay_sec", 25.0)) or 0.0))
+        target_pool = max(int(cfg_cur.defaults["min_pool_size"]), int(pw.get("target_pool_size", 0) or 0))
         with autoreg_lock:
             if autoreg_state["running"]:
                 return
+            if spacing > 0 and autoreg_state["last_signup_mono"] > 0:
+                if (time.monotonic() - autoreg_state["last_signup_mono"]) < spacing:
+                    return
             autoreg_state["running"] = True
         try:
             from infinall_chat import InfinallClient
             from infinall_create import register_one_account
 
-            need = max(0, int(cfg_cur.defaults["min_pool_size"]) - acc.stats()["active"])
-            if need <= 0:
+            if acc.stats()["active"] >= target_pool:
                 return
             cli = InfinallClient(cfg_mgr=mgr, telemetry=tel)
-            for _ in range(need):
-                register_one_account(cli, provider="auto", referral_code="auto")
+            with autoreg_lock:
+                autoreg_state["last_signup_mono"] = time.monotonic()
+            register_one_account(cli, provider="auto", referral_code="auto")
         except Exception as exc:
             LOG.warning(f"Background auto-refill skipped/failed: {exc}")
             tel.record_incident({"kind": "autoreg_error", "message": str(exc)})
@@ -481,6 +506,151 @@ def create_app(
         p_est = max(1, (len(sys_prompt or "") + len(last_prompt) + sum(len(m["content"]) for m in history_turns)) // 4)
         c_est = max(1, len(full_text) // 4)
         return {"prompt_tokens": p_est, "completion_tokens": c_est, "total_tokens": p_est + c_est}
+
+    def _run_context_guard_shadow_safe(
+        *,
+        cfg: Any,
+        tel: Any,
+        req_id: str,
+        model_id: str,
+        system_prompt: str,
+        tools: Optional[list],
+        history_turns: List[Dict[str, Any]],
+        last_prompt: str,
+        is_titling: bool,
+        is_internal_compaction: bool,
+    ) -> None:
+        """Run Shadow Mode context_guard evaluation strictly isolated from live request execution."""
+        cg_cfg: Any = {}
+        try:
+            cg_cfg = cfg.context_guard
+            if not isinstance(cg_cfg, dict):
+                return
+            if not (bool(cg_cfg.get("enabled", False)) and bool(cg_cfg.get("shadow_mode", False))):
+                return
+            shadow_wr = float(cg_cfg.get("warning_ratio", 0.85))
+            shadow_budget = measure_total_input(
+                system_prompt,
+                tools,
+                history_turns,
+                last_prompt,
+                protocol_overhead_chars=int(cg_cfg.get("protocol_overhead_chars", 2000)),
+                safety_reserve_chars=int(cg_cfg.get("safety_reserve_chars", 12000)),
+            )
+            shadow_ceil = resolve_safe_ceiling(cfg.raw, model_id)
+            if is_titling:
+                has_trunc = False
+                has_plan_sig = False
+            else:
+                has_trunc = ("[TRUNCATED_AT_BOUNDARY]" in last_prompt) or any(
+                    "[compacted " in str(ht.get("content") or "")
+                    for ht in history_turns
+                    if str(ht.get("role") or "").lower() == "user"
+                )
+                has_plan_sig = bool(
+                    detect_structured_plan(last_prompt)["is_plan"]
+                    or any(
+                        detect_structured_plan(str(ht.get("content") or ""))["is_plan"]
+                        for ht in history_turns
+                        if str(ht.get("role") or "").lower() == "user"
+                    )
+                )
+            shadow_dec = evaluate_preflight(
+                shadow_budget,
+                shadow_ceil,
+                is_titling=is_titling,
+                has_unverified_truncation=has_trunc,
+                warning_ratio=shadow_wr,
+            )
+            tel.record_incident({
+                "kind": "context_guard_shadow",
+                "req_id": req_id,
+                "model": model_id,
+                "state": shadow_dec.state,
+                "reason": shadow_dec.reason,
+                "total_input_chars": shadow_dec.total_input_chars,
+                "safe_ceiling_chars": shadow_dec.safe_ceiling_chars,
+                "warning_ratio": shadow_wr,
+                "is_titling": bool(is_titling),
+                "is_internal_compaction": bool(is_internal_compaction),
+                "has_structured_plan": has_plan_sig,
+                "shadow_mode": True,
+            })
+        except Exception as exc:
+            try:
+                tel.record_incident({
+                    "kind": "context_guard_shadow_error",
+                    "req_id": req_id,
+                    "model": model_id,
+                    "is_titling": bool(is_titling),
+                    "shadow_mode": bool(cg_cfg.get("shadow_mode", False)) if isinstance(cg_cfg, dict) else False,
+                    "error_type": type(exc).__name__,
+                })
+            except Exception:
+                pass
+
+    def _run_context_guard_fail_closed(
+        *,
+        cfg: Any,
+        tel: Any,
+        req_id: str,
+        model_id: str,
+        system_prompt: str,
+        tools: Optional[list],
+        history_turns: List[Dict[str, Any]],
+        last_prompt: str,
+        is_internal_compaction: bool,
+    ) -> Optional[Any]:
+        """Enforce the final post-compaction input ceiling before any upstream call."""
+        try:
+            cg_cfg = cfg.context_guard
+            if not isinstance(cg_cfg, dict):
+                return None
+            if not (bool(cg_cfg.get("enabled", False)) and bool(cg_cfg.get("fail_closed", False))):
+                return None
+            if is_internal_compaction:
+                return None
+            budget = measure_total_input(
+                system_prompt,
+                tools,
+                history_turns,
+                last_prompt,
+                protocol_overhead_chars=int(cg_cfg.get("protocol_overhead_chars", 2000)),
+                safety_reserve_chars=int(cg_cfg.get("safety_reserve_chars", 12000)),
+            )
+            ceiling = resolve_safe_ceiling(cfg.raw, model_id)
+            decision = evaluate_preflight(
+                budget,
+                ceiling,
+                warning_ratio=float(cg_cfg.get("warning_ratio", 0.85)),
+            )
+        except Exception as exc:
+            try:
+                tel.record_incident({
+                    "kind": "context_guard_enforce_error",
+                    "req_id": req_id,
+                    "model": model_id,
+                    "error_type": type(exc).__name__,
+                })
+            except Exception:
+                pass
+            return None
+        if decision.state != "BLOCKED":
+            return None
+        try:
+            tel.record_incident({
+                "kind": "context_guard_blocked",
+                "req_id": req_id,
+                "model": model_id,
+                "state": decision.state,
+                "reason": decision.reason,
+                "total_input_chars": decision.total_input_chars,
+                "safe_ceiling_chars": decision.safe_ceiling_chars,
+                "upstream_calls": 0,
+            })
+        except Exception:
+            pass
+        return decision
 
     sub_app = FastAPI(title="Infinall AI OpenCode Bridge", version="2.0", lifespan=lifespan)
 
@@ -741,6 +911,18 @@ def create_app(
         if is_titling_request(messages, tools, body, titling_max_tokens=titling_toks):
             def_title = str(cfg.prompt_isolation.get("default_title") or "Workspace Chat")
             title = generate_instant_title(messages, default_title=def_title)
+            _run_context_guard_shadow_safe(
+                cfg=cfg,
+                tel=tel,
+                req_id=req_id,
+                model_id=raw_model,
+                system_prompt="",
+                tools=tools,
+                history_turns=messages,
+                last_prompt="",
+                is_titling=True,
+                is_internal_compaction=False,
+            )
             tel.record_turn({
                 "kind": "titling_bypass",
                 "status": "ok",
@@ -883,6 +1065,56 @@ def create_app(
             "handoff_tag": str(cfg.prompt_isolation.get("handoff_tag") or "SESSION_CONTINUITY_HANDOFF"),
         }
 
+        ps_cfg = cfg.plan_store if isinstance(cfg.plan_store, dict) else {}
+        ps_enabled = bool(ps_cfg.get("enabled", False))
+        ps_reinject = bool(ps_enabled and ps_cfg.get("auto_reinject", False))
+        plan_aware_active = bool(ps_reinject and not is_compaction)
+        active_phase_hint = detect_active_phase_hint(conv_msgs) if plan_aware_active else None
+        ps_store_dir: Optional[Path] = None
+        ps_keys: List[str] = []
+        ps_snapshot: Optional[Dict[str, Any]] = None
+        if ps_enabled and not is_compaction:
+            try:
+                ws_root_ps = discover_workspace_root(conv_msgs, raw_sys)
+                ps_store_dir = resolve_plan_store_dir(
+                    ps_cfg.get("dir"),
+                    workspace_root=ws_root_ps,
+                    base_dir=cfg.base_dir,
+                )
+                explicit_sid = str(body.get("session_id") or request.headers.get("x-opencode-session") or "").strip() or None
+                ps_keys = derive_session_keys(explicit_session_id=explicit_sid, root_sig=root_sig)
+                max_revs = int(ps_cfg.get("max_revisions") or 10)
+                best_plan_txt: Optional[str] = None
+                best_plan_score = 0
+                for cm in conv_msgs:
+                    if str(cm.get("role") or "").lower() != "user":
+                        continue
+                    raw_c = _flatten_content(cm.get("content", "")).strip()
+                    if is_synthetic_user_message(raw_c):
+                        continue
+                    c_txt = _strip_system_tags(raw_c, strip_tags).strip()
+                    c_txt = strip_plan_injection_blocks(c_txt).strip()
+                    if not c_txt or is_synthetic_user_message(c_txt):
+                        continue
+                    det = detect_structured_plan(c_txt)
+                    if det["is_plan"] and int(det["score"]) >= best_plan_score:
+                        best_plan_score = int(det["score"])
+                        best_plan_txt = c_txt
+                if best_plan_txt is not None:
+                    ps_snapshot = upsert_detected_plan(ps_store_dir, ps_keys, best_plan_txt, max_revisions=max_revs)
+                if ps_snapshot is None and ps_keys:
+                    ps_snapshot = load_active_plan(ps_store_dir, ps_keys)
+            except Exception as ps_exc:
+                try:
+                    tel.record_incident({
+                        "kind": "plan_store_error",
+                        "req_id": req_id,
+                        "model": model_id,
+                        "error_type": type(ps_exc).__name__,
+                    })
+                except Exception:
+                    pass
+
         history_turns, last_prompt, comp_meta = prepare_infinall_turns_with_meta(
             conv_msgs,
             has_tools=bool(active_tools),
@@ -903,7 +1135,100 @@ def create_app(
             council_default_mode=c_legacy_mode,
             tool_names=extract_tool_names(active_tools),
             pinned_goal_max_chars=int(comp.get("pinned_goal_max_chars") or 2400),
+            plan_aware=plan_aware_active,
+            structured_plan_max_chars=int(comp.get("structured_plan_max_chars") or 30000),
+            structured_plan_history_ratio=float(comp.get("structured_plan_history_ratio") or 0.28),
+            structured_plan_pinned_max_chars=int(comp.get("structured_plan_pinned_max_chars") or 8000),
+            active_phase_hint=active_phase_hint,
         )
+
+        if ps_reinject and ps_snapshot is not None and comp_meta.get("compacted_turns", 0) > 0:
+            try:
+                bundle = resolve_active_bundle(
+                    ps_snapshot,
+                    phase_hint=active_phase_hint,
+                    max_chars=int(comp.get("structured_plan_max_chars") or 30000),
+                    max_sections=int(comp.get("structured_plan_max_sections") or 6),
+                )
+                bundle_txt = str(bundle.get("text") or "").strip()
+                if bundle_txt and "<!-- infinall-plan-injection:" not in last_prompt:
+                    last_prompt = f"{bundle_txt}\n\n{last_prompt}"
+                    try:
+                        tel.record_incident({
+                            "kind": "plan_store_reinject",
+                            "req_id": req_id,
+                            "model": model_id,
+                            "plan_id": bundle.get("plan_id"),
+                            "mode": bundle.get("mode"),
+                            "included_section_ids": bundle.get("included_section_ids"),
+                            "compacted_turns": int(comp_meta.get("compacted_turns", 0)),
+                            "injected_chars": len(bundle_txt),
+                        })
+                    except Exception:
+                        pass
+            except Exception as reinj_exc:
+                try:
+                    tel.record_incident({
+                        "kind": "plan_store_error",
+                        "req_id": req_id,
+                        "model": model_id,
+                        "error_type": type(reinj_exc).__name__,
+                    })
+                except Exception:
+                    pass
+
+        if active_tools:
+            try:
+                rl_hit = detect_read_loop(
+                    conv_msgs,
+                    max_consecutive_reads=int(comp.get("read_loop_max_consecutive_turns", 8)),
+                    duplicate_threshold=int(comp.get("read_loop_duplicate_threshold", 2)),
+                )
+                if rl_hit and "<READ_LOOP_GUARD>" not in last_prompt:
+                    last_prompt = f"{last_prompt}\n\n{rl_hit['nudge']}"
+                    tel.record_incident({
+                        "kind": "read_loop_nudge",
+                        "req_id": req_id,
+                        "model": model_id,
+                        "reason": rl_hit["reason"],
+                        "consecutive_read_turns": rl_hit["consecutive_read_turns"],
+                    })
+            except Exception:
+                pass
+
+        _run_context_guard_shadow_safe(
+            cfg=cfg,
+            tel=tel,
+            req_id=req_id,
+            model_id=model_id,
+            system_prompt=sys_prompt,
+            tools=active_tools,
+            history_turns=history_turns,
+            last_prompt=last_prompt,
+            is_titling=False,
+            is_internal_compaction=bool(is_compaction),
+        )
+
+        guard_block = _run_context_guard_fail_closed(
+            cfg=cfg,
+            tel=tel,
+            req_id=req_id,
+            model_id=model_id,
+            system_prompt=sys_prompt,
+            tools=active_tools,
+            history_turns=history_turns,
+            last_prompt=last_prompt,
+            is_internal_compaction=bool(is_compaction),
+        )
+        if guard_block is not None:
+            guard_payload = format_local_guard_pause_payload(guard_block, raw_model, stream=stream)
+            if stream:
+                async def _guard_sse(lines: List[str] = guard_payload):
+                    for ln in lines:
+                        yield ln
+
+                return StreamingResponse(_guard_sse(), media_type="text/event-stream; charset=utf-8")
+            return JSONResponse(status_code=200, content=guard_payload)
 
         disable_ws_with_tools = bool(
             (cfg.prompt_isolation or {}).get("disable_upstream_web_search_with_tools", True)
@@ -1131,6 +1456,17 @@ def create_app(
             if not has_broken:
                 return cur_full_text, cur_clean_text, cur_tool_calls, cur_trunc_cnt
 
+            if cur_trunc_cnt == 0:
+                loc_clean, loc_tcs = repair_tool_json_locally(cur_full_text, active_tools)
+                if loc_tcs:
+                    tel.record_incident({
+                        "kind": "tool_parse_repaired_local",
+                        "req_id": req_id,
+                        "model": model_id,
+                        "recovered_tools": len(loc_tcs),
+                    })
+                    return cur_full_text, loc_clean, loc_tcs, 0
+
             declared_names = [
                 str((t.get("function") if t.get("type") == "function" else t).get("name") or "").strip()
                 for t in active_tools
@@ -1173,7 +1509,20 @@ def create_app(
                     return "".join(parts_rep)
 
                 try:
-                    rep_txt = await asyncio.to_thread(_run_repair_sync)
+                    try:
+                        rep_txt = await asyncio.to_thread(_run_repair_sync)
+                    except (RateLimitError, PoolExhaustedError) as rl_exc:
+                        cap_s = max(0.0, float(cfg.retry.get("repair_429_wait_cap_sec", 15.0) or 0.0))
+                        if stream:
+                            cap_s = min(cap_s, 10.0)
+                        hint_s = getattr(rl_exc, "retry_after_sec", None)
+                        if hint_s is None and hasattr(rl_exc, "pool_summary") and isinstance(rl_exc.pool_summary, dict):
+                            hint_s = rl_exc.pool_summary.get("next_ready_in_sec")
+                        wait_s = min(cap_s, float(hint_s) if hint_s else cap_s)
+                        if wait_s <= 0:
+                            raise
+                        await asyncio.sleep(wait_s)
+                        rep_txt = await asyncio.to_thread(_run_repair_sync)
                     rep_clean, rep_tcs = parse_emulated_tools(rep_txt, active_tools)
                     rep_clean, rep_trunc = handle_truncated_tool_calls(rep_txt, rep_clean, rep_tcs, active_tools)
                     if rep_tcs:
@@ -1550,7 +1899,44 @@ async def _lifespan(_app: FastAPI):
             LOG.warning(f"Startup isolation sync skipped: {exc}")
 
     threading.Thread(target=_bg_startup_sync, daemon=True).start()
+    prewarm_stop = threading.Event()
+
+    def _prewarm_loop() -> None:
+        cfg_init = CFG_MGR.get()
+        pw_init = cfg_init.pool_prewarm
+        startup_delay = max(0.0, float(pw_init.get("startup_delay_sec", 20.0) or 0.0))
+        if prewarm_stop.wait(startup_delay):
+            return
+        last_reg_mono = 0.0
+        while not prewarm_stop.is_set():
+            cfg_now = CFG_MGR.get()
+            pw_now = cfg_now.pool_prewarm
+            interval = max(1.0, float(pw_now.get("prewarm_interval_sec", 45.0) or 45.0))
+            try:
+                if bool(pw_now.get("enabled", False)):
+                    ACCOUNT_STORE.prewarm_once()
+                    spacing = max(0.0, float(pw_now.get("registration_spacing_sec", cfg_now.retry.get("batch_signup_delay_sec", 25.0)) or 0.0))
+                    if (
+                        bool(cfg_now.defaults.get("autoreg_enabled", False))
+                        and (last_reg_mono <= 0.0 or (time.monotonic() - last_reg_mono) >= spacing)
+                    ):
+                        target_pool = max(int(cfg_now.defaults["min_pool_size"]), int(pw_now.get("target_pool_size", 0) or 0))
+                        if ACCOUNT_STORE.stats()["active"] < target_pool:
+                            from infinall_chat import InfinallClient
+                            from infinall_create import register_one_account
+
+                            last_reg_mono = time.monotonic()
+                            register_one_account(InfinallClient(cfg_mgr=CFG_MGR, telemetry=TELEMETRY_STORE), provider="auto", referral_code="auto")
+            except Exception as exc:
+                LOG.warning(f"Pool prewarm cycle error: {exc}")
+            if prewarm_stop.wait(interval):
+                break
+
+    prewarm_thread = threading.Thread(target=_prewarm_loop, daemon=True)
+    prewarm_thread.start()
     yield
+    prewarm_stop.set()
+    prewarm_thread.join(timeout=2.0)
     try:
         if PID_PATH.exists():
             lines = PID_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
